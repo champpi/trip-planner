@@ -363,8 +363,6 @@
     const route = routeUrl(slots, day);
     const mapRef = hasImg(day.map) ? day.map : "";
     const cover = safeImg(day.cover);
-    const stamp = S.stamped !== day.id;
-    S.stamped = day.id;
 
     const rows = slots.map((s, i) => {
       const p = st().get("place", s.placeId);
@@ -406,7 +404,7 @@
     return `<section class="dayfit"><div class="dayl">
       <div class="dchips">${chips}</div>
       <div class="dtop">
-        <span class="seal tiny ${stamp ? "stamp-in" : ""}" aria-hidden="true">${idx < 10 ? `第${ZHN[idx]}天` : `D${idx + 1}`}</span>
+        <span class="seal tiny" aria-hidden="true">${idx < 10 ? `第${ZHN[idx]}天` : `D${idx + 1}`}</span>
         <div class="dtt"><h2 title="${esc(day.title)}">${esc(day.zone || day.title)}</h2>
           <p>${DOW_FULL[dow(day.date)]} ${dShort(day.date)}${day.hotel ? ` · พัก ${esc(day.hotel.replace(/^ย้ายไป\s*/, ""))}` : ""}${toGo > 1 && idx === 0 ? ` · <b class="hand">อีก ${toGo} วันได้ไป</b>` : ""}</p></div>
         <div class="dicons">

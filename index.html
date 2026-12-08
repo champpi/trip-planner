@@ -312,16 +312,20 @@ body.lock{overflow:hidden}
 .sp{height:min(36px,calc(100% - 8px));aspect-ratio:1;width:auto;border-radius:8px;object-fit:cover;display:block;align-self:center}
 .sp.none{width:0;height:0}
 .stop.now{background:var(--gold-soft);border-color:var(--gold)}
-.stops .stop{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transition:transform .16s ease,box-shadow .16s ease}
-.stop.lifted{position:relative;z-index:5;transition:none;background:#fff;border-color:var(--ink);box-shadow:0 12px 28px rgba(36,26,19,.22);pointer-events:none;cursor:grabbing}
+.stops .stop{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;position:relative;transition:translate .24s cubic-bezier(.2,.8,.25,1),scale .2s ease,box-shadow .2s ease,background-color .2s ease}
+.stop.holding{scale:.97;transition:scale .38s ease}
+.stop.lifted{z-index:5;scale:1.03;background:#fff;border-color:var(--ink);box-shadow:0 12px 28px rgba(36,26,19,.22);pointer-events:none;cursor:grabbing;transition:scale .18s cubic-bezier(.3,1.4,.5,1),box-shadow .18s ease}
+.stop.settling{z-index:3}
+.stop.on-top{z-index:5}
+body.dragging,body.dragging *{cursor:grabbing!important;-webkit-user-select:none;user-select:none}
+.toast.act{display:flex;align-items:center;gap:14px;padding:8px 8px 8px 18px}
+.toast.act span{flex:1;min-width:0}
+.toast.act button{flex:0 0 auto;white-space:nowrap;border:0;border-radius:999px;background:var(--paper);color:var(--ink);font-weight:600;font-size:14px;padding:7px 14px}
 .stop.lifted.over .ss:not(.swapline){display:none}
 .stop .swapline{color:var(--red2);font-weight:600}
-.stop.droptarget{border:1.5px dashed var(--red);background:var(--red-soft)}
+.stop.droptarget{z-index:4;border:1.5px dashed var(--red);background:var(--red-soft)}
 .stop.lifted .st,.stop.droptarget .st{color:var(--red2)}
-body.dragging,body.dragging *{cursor:grabbing!important;-webkit-user-select:none;user-select:none}
 .sheet .hint{font-size:12.5px;color:var(--ink2);margin:6px 0 0}
-.toast.act{display:flex;align-items:center;gap:14px;padding:8px 8px 8px 18px}
-.toast.act button{border:0;border-radius:999px;background:var(--paper);color:var(--ink);font-weight:600;font-size:14px;padding:7px 14px}
 .stop.sel{border-color:var(--red);box-shadow:inset 4px 0 0 var(--red),0 0 0 1px var(--red)}
 .minimap{position:relative;margin:12px 0 6px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#fff}
 .minimap img{width:100%;display:block}

@@ -60,13 +60,15 @@
   const AVC = ["#B8241B", "#3D7A68", "#B9851F", "#2F5B7C", "#7A3E6B", "#566B2E", "#9A4A1E"];
   function avatar(m, cls = "") {
     if (!m) return "";
-    let h = 0; for (const c of String(m.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    // ไล่สีตามลำดับคนในทริป เพื่อไม่ให้สองคนแรก ๆ ได้สีซ้ำกัน
+    let h = st() ? st().all("member").findIndex((x) => x.id === m.id) : -1;
+    if (h < 0) { h = 0; for (const c of String(m.id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; }
     const ini = String(m.name).replace(/^[เแโใไ]/, "").slice(0, 1) || String(m.name).slice(0, 1);
     return `<span class="av ${cls}" style="background:${AVC[h % AVC.length]}" title="${esc(m.name)}">${esc(ini)}</span>`;
   }
 
   // ---------- state ----------
-  const S = { sel: null, store: null, key: null, tab: "plan", dayId: null, me: null, q: "", zone: "all", sheet: null, introOpen: false, armed: null, stamped: null, scrollNow: false, justChosen: null };
+  const S = { sel: null, moneyView: "overview", moneyFilter: "all", person: null, draft: null, store: null, key: null, tab: "plan", dayId: null, me: null, q: "", zone: "all", sheet: null, introOpen: false, armed: null, stamped: null, scrollNow: false, justChosen: null };
   const app = $("#app");
   const sheetRoot = $("#sheet-root");
   const st = () => S.store;
@@ -514,60 +516,176 @@
   }
 
   // ----- เงิน -----
-  function balances() {
-    const byCur = {};
-    st().all("exp").forEach((e) => {
-      const among = (e.among || []).filter((id) => member(id));
-      if (!among.length || !e.amount) return;
-      const b = (byCur[e.cur] = byCur[e.cur] || { total: 0, net: {} });
-      b.total += +e.amount;
-      b.net[e.paidBy] = (b.net[e.paidBy] || 0) + +e.amount;
-      const share = +e.amount / among.length;
-      among.forEach((id) => (b.net[id] = (b.net[id] || 0) - share));
-    });
-    return byCur;
+  // ทุกยอดคิดเป็นสกุลเงินบ้าน (บาท) ด้วยเรตเดียวที่แก๊งตกลงกัน ถ้ายังไม่ตั้งเรตจะแยกคิดตามสกุลเงิน
+  const CATS = [["food", "🍜", "กิน"], ["travel", "🚕", "เดินทาง"], ["ticket", "🎟", "ตั๋ว/ค่าเข้า"], ["shop", "🛍", "ช้อป"], ["stay", "🏨", "ที่พัก"], ["other", "💳", "อื่น ๆ"]];
+  const catOf = (id) => CATS.find((c) => c[0] === id) || CATS[5];
+  const HOME = "THB";
+  const tripCur = () => meta().currency || "CNY";
+  const rate = () => { const r = +meta().rate; return isFinite(r) && r > 0 ? r : 0; };
+  const curSym = (c) => ({ CNY: "¥", THB: "฿" }[c] || c + " ");
+  const fmtMoney = (n, c) => `${n < 0 ? "-" : ""}${curSym(c)}${Math.abs(Math.round(n * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: c === HOME ? 0 : 2 })}`;
+  // หน่วยที่ใช้รวมยอด: บาทเมื่อมีเรต ไม่งั้นใช้สกุลเงินของแต่ละรายการ
+  const unitOf = (cur) => (rate() ? HOME : cur);
+  const toUnit = (amt, cur) => (rate() && cur !== HOME ? amt * rate() : amt);
+  const expenses = () => st().all("exp").filter((e) => e.kind !== "transfer");
+  const transfers = () => st().all("exp").filter((e) => e.kind === "transfer");
+
+  // ส่วนที่แต่ละคนต้องรับผิดชอบของรายการหนึ่ง (หน่วยเดียวกับ amount ของรายการ)
+  function sharesOf(e) {
+    const ok = (id) => !!member(id);
+    if (e.split === "none") return ok(e.paidBy) ? { [e.paidBy]: +e.amount } : {};
+    if (e.split === "custom") {
+      const out = {};
+      Object.entries(e.shares || {}).forEach(([id, v]) => { if (ok(id) && +v > 0) out[id] = +v; });
+      return out;
+    }
+    const among = (e.among || []).filter(ok);
+    if (!among.length) return {};
+    const each = +e.amount / among.length;
+    return Object.fromEntries(among.map((id) => [id, each]));
   }
-  function settle(net) {
+
+  // สรุปต่อหน่วยเงิน: จ่ายไป ส่วนของแต่ละคน ยอดสุทธิ (บวก = ได้คืน)
+  function ledger() {
+    const L = {};
+    const get = (u) => (L[u] = L[u] || { total: 0, paid: {}, share: {}, net: {}, byCat: {} });
+    expenses().forEach((e) => {
+      if (!(+e.amount > 0)) return;
+      const u = unitOf(e.cur), b = get(u), amt = toUnit(+e.amount, e.cur);
+      b.total += amt;
+      b.paid[e.paidBy] = (b.paid[e.paidBy] || 0) + amt;
+      b.net[e.paidBy] = (b.net[e.paidBy] || 0) + amt;
+      Object.entries(sharesOf(e)).forEach(([id, v]) => {
+        const x = toUnit(v, e.cur);
+        b.share[id] = (b.share[id] || 0) + x;
+        b.net[id] = (b.net[id] || 0) - x;
+        const c = (b.byCat[id] = b.byCat[id] || {});
+        c[e.cat || "other"] = (c[e.cat || "other"] || 0) + x;
+      });
+    });
+    transfers().forEach((t) => {
+      const b = get(unitOf(t.cur)), x = toUnit(+t.amount, t.cur);
+      b.net[t.from] = (b.net[t.from] || 0) + x;
+      b.net[t.to] = (b.net[t.to] || 0) - x;
+    });
+    return L;
+  }
+  function settle(net, unit) {
+    const eps = unit === HOME ? 0.5 : 0.01;
     const cred = [], debt = [];
-    Object.entries(net).forEach(([id, v]) => { if (v > 0.009) cred.push([id, v]); else if (v < -0.009) debt.push([id, -v]); });
+    Object.entries(net).forEach(([id, v]) => { if (!member(id)) return; if (v > eps) cred.push([id, v]); else if (v < -eps) debt.push([id, -v]); });
     cred.sort((a, b) => b[1] - a[1]); debt.sort((a, b) => b[1] - a[1]);
     const out = []; let i = 0, j = 0;
     while (i < debt.length && j < cred.length) {
       const x = Math.min(debt[i][1], cred[j][1]);
-      out.push({ from: debt[i][0], to: cred[j][0], amt: x });
+      if (x > eps) out.push({ from: debt[i][0], to: cred[j][0], amt: x });
       debt[i][1] -= x; cred[j][1] -= x;
-      if (debt[i][1] < 0.01) i++;
-      if (cred[j][1] < 0.01) j++;
+      if (debt[i][1] <= eps) i++;
+      if (cred[j][1] <= eps) j++;
     }
     return out;
   }
+
   function viewMoney() {
-    const exps = st().all("exp").sort((a, b) => (b.ord ?? 0) - (a.ord ?? 0));
-    const bc = balances();
-    const curs = Object.keys(bc);
-    const main = curs[0];
-    const mineTxt = !S.me ? "ใส่ชื่อก่อน จะได้เห็นยอดของตัวเอง" : curs.map((c) => {
-      const v = bc[c].net[S.me] || 0;
-      if (Math.abs(v) < 0.01) return `${c}: เคลียร์กันพอดี`;
-      return v > 0 ? `<span class="pos">คุณได้คืน ${money(v)} ${esc(c)}</span>` : `<span class="neg">คุณต้องโอนคืน ${money(-v)} ${esc(c)}</span>`;
-    }).join(" · ") || "ยังไม่มีค่าใช้จ่าย";
-    const parts = curs.map((c) => {
-      const s = settle(bc[c].net);
-      return s.length ? `<div class="head"><h3>เคลียร์กันแบบนี้ก็จบ</h3><span>${esc(c)}</span></div><div class="note">${s.map((x) => `<div class="row"><span class="who-line">${avatar(member(x.from), "sm")} ${esc(memberName(x.from))} โอนให้ ${avatar(member(x.to), "sm")} ${esc(memberName(x.to))}</span><b class="num">${money(x.amt)}</b></div>`).join("")}</div>` : "";
+    const seg = `<div class="seg wide" role="tablist">${[["overview", "ภาพรวม"], ["list", "รายการ"], ["people", "รายคน"]].map(([v, l]) => `<button role="tab" class="${S.moneyView === v ? "on" : ""}" aria-selected="${S.moneyView === v}" data-act="moneyView" data-v="${v}">${l}</button>`).join("")}</div>`;
+    const ms = st().all("member");
+    const body = !ms.length ? `<div class="note" style="margin-top:14px"><b>ยังไม่มีใครในทริป</b><p class="empty">ใส่ชื่อของคุณก่อน แล้วเพิ่มเพื่อนที่จะหารเงินด้วย</p><button class="cta" data-act="who">ใส่ชื่อของคุณ</button></div>`
+      : S.moneyView === "list" ? moneyList() : S.moneyView === "people" ? moneyPeople() : moneyOverview();
+    return `<div class="page money">${seg}${body}</div>
+      ${ms.length ? `<button class="fab" data-act="newExp">+ จดค่าใช้จ่าย</button>` : ""}`;
+  }
+
+  function moneyOverview() {
+    const L = ledger();
+    const units = Object.keys(L);
+    const r = rate();
+    const rateLine = `<button class="ratechip" data-act="rate">${r ? `เรตของแก๊ง 1 หยวน = ${r} บาท · แก้ไข` : "ยังไม่ได้ตั้งเรตหยวนเป็นบาท · ตั้งเรต"}</button>`;
+    let mine = "";
+    if (!S.me) mine = `<div class="mycard"><small>ยอดของฉัน</small><b>ใส่ชื่อก่อน จะได้เห็นยอดของตัวเอง</b><button class="tool" data-act="who">ใส่ชื่อ</button></div>`;
+    else {
+      const parts = units.map((u) => {
+        const b = L[u], n = b.net[S.me] || 0, eps = u === HOME ? 0.5 : 0.01;
+        const st2 = Math.abs(n) <= eps ? `<b class="even">เคลียร์กันพอดี</b>` : n > 0 ? `<b class="pos">ได้คืน ${fmtMoney(n, u)}</b>` : `<b class="neg">ต้องโอนเพิ่ม ${fmtMoney(-n, u)}</b>`;
+        return `${st2}<span class="sub">จ่ายไป ${fmtMoney(b.paid[S.me] || 0, u)} · ส่วนของฉัน ${fmtMoney(b.share[S.me] || 0, u)}</span>`;
+      }).join("");
+      mine = `<div class="mycard"><small>ยอดของฉัน (${esc(meName())})</small>${parts || `<b class="even">ยังไม่มีค่าใช้จ่าย</b>`}</div>`;
+    }
+    const totals = units.map((u) => {
+      const cnyTotal = expenses().filter((e) => e.cur === tripCur()).reduce((s, e) => s + (+e.amount || 0), 0);
+      return `<div class="tot"><small>ทั้งแก๊งใช้ไป</small><b class="num">${fmtMoney(L[u].total, u)}</b>${u === HOME && r && cnyTotal ? `<span class="sub">ในนี้จ่ายเป็นหยวน ${fmtMoney(cnyTotal, tripCur())}</span>` : ""}</div>`;
+    }).join("") || `<div class="tot"><small>ทั้งแก๊งใช้ไป</small><b>0</b></div>`;
+    const plans = units.map((u) => {
+      const s = settle(L[u].net, u);
+      if (!s.length) return expenses().length ? `<div class="head"><h3>เคลียร์ครบแล้ว</h3><span>${esc(u)}</span></div><p class="empty">ไม่มีใครติดเงินใครแล้ว 🎉</p>` : "";
+      return `<div class="head"><h3>เคลียร์กันแบบนี้ก็จบ</h3><span>${s.length} ครั้ง · ${esc(u)}</span></div>
+        <div class="note">${s.map((x) => `<div class="xfer"><span class="who-line">${avatar(member(x.from), "sm")} ${esc(memberName(x.from))} <span class="arrow">โอนให้</span> ${avatar(member(x.to), "sm")} ${esc(memberName(x.to))}</span>
+          <b class="num">${fmtMoney(x.amt, u)}</b><button class="tool" data-act="settleDone" data-from="${esc(x.from)}" data-to="${esc(x.to)}" data-amt="${x.amt}" data-u="${esc(u)}">โอนแล้ว</button></div>`).join("")}</div>
+        ${u !== HOME && !r ? `<p class="empty" style="font-size:12.5px">ตั้งเรตก่อน แอปจะแปลงยอดที่ต้องโอนเป็นบาทให้</p>` : ""}`;
     }).join("");
-    const list = exps.map((e) => `<div class="row" data-act="exp" data-id="${esc(e.id)}" style="cursor:pointer">
-        <span class="who-line">${avatar(member(e.paidBy), "sm")}<span style="min-width:0"><b style="font-weight:600">${esc(e.title)}</b><br><span style="font-size:12.5px;color:var(--ink2)">${esc(memberName(e.paidBy))} จ่าย หาร ${(e.among || []).length} คน${e.date ? ` · ${fmtDate(e.date)}` : ""}</span></span></span>
-        <span class="num" style="white-space:nowrap;font-weight:600">${money(e.amount)} ${esc(e.cur)}</span></div>`).join("");
-    return `<div class="page">
-      <div class="big"><small>ทั้งแก๊งใช้ไปแล้ว</small><b class="num">${main ? `${money(bc[main].total)} ${esc(main)}` : "0"}</b>${curs.slice(1).map((c) => `<div class="num">+ ${money(bc[c].total)} ${esc(c)}</div>`).join("")}
-        <div class="mine">${mineTxt}</div></div>
-      <button class="cta" style="margin-top:14px" data-act="newExp">+ จดค่าใช้จ่าย</button>
-      ${parts}
-      <div class="head"><h3>รายการ</h3><span>${exps.length} รายการ</span></div>
-      ${list ? `<div class="note">${list}</div>` : `<p class="empty">ใครออกเงินอะไรไปก่อน จดไว้ตรงนี้ จบทริปค่อยเคลียร์กัน</p>`}
-      <div class="head"><h3>คนในทริป</h3><button class="more" data-act="addMember">+ เพิ่มเพื่อน</button></div>
-      <div class="note">${st().all("member").map((x) => `<div class="member">${avatar(x)}<span>${esc(x.name)}${x.id === S.me ? ' <span class="tag">คุณ</span>' : ""}</span></div>`).join("") || `<p class="empty">ยังไม่มีใครในทริป</p>`}</div>
-    </div>`;
+    const done = transfers().sort((a, b) => (b.ord ?? 0) - (a.ord ?? 0));
+    return `${mine}<div class="tots">${totals}</div>${rateLine}${plans}
+      ${done.length ? `<div class="head"><h3>โอนคืนแล้ว</h3><span>${done.length} ครั้ง</span></div><div class="note">${done.map((t) => `<div class="row" data-act="exp" data-id="${esc(t.id)}" style="cursor:pointer"><span class="who-line">✓ ${esc(memberName(t.from))} โอนให้ ${esc(memberName(t.to))}</span><span class="num">${fmtMoney(+t.amount, t.cur)}</span></div>`).join("")}</div>` : ""}
+      ${!expenses().length ? `<p class="empty" style="margin-top:16px">ใครออกเงินอะไรไปก่อน กด "จดค่าใช้จ่าย" ไว้ จบทริปแอปจะบอกว่าใครต้องโอนให้ใครเท่าไร</p>` : ""}`;
+  }
+
+  function expRow(e) {
+    const c = catOf(e.cat);
+    const myShare = S.me ? sharesOf(e)[S.me] || 0 : 0;
+    const how = e.split === "none" ? "ของส่วนตัว" : e.split === "custom" ? "แบ่งตามยอดที่ใส่" : `หาร ${(e.among || []).filter((id) => member(id)).length} คน`;
+    return `<div class="erow" data-act="exp" data-id="${esc(e.id)}"><span class="ecat" aria-hidden="true">${c[1]}</span>
+      <span class="emid"><b>${esc(e.title || c[2])}</b><span class="sub">${avatar(member(e.paidBy), "sm")} ${esc(memberName(e.paidBy))} จ่าย · ${how}</span></span>
+      <span class="eamt"><b class="num">${fmtMoney(+e.amount, e.cur)}</b>${S.me && myShare ? `<span class="sub">ส่วนของฉัน ${fmtMoney(myShare, e.cur)}</span>` : ""}</span></div>`;
+  }
+  function moneyList() {
+    const f = S.moneyFilter || "all";
+    let list = expenses();
+    if (f === "mine") list = list.filter((e) => e.paidBy === S.me || sharesOf(e)[S.me]);
+    else if (f !== "all") list = list.filter((e) => (e.cat || "other") === f);
+    const groups = new Map();
+    list.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.ord ?? 0) - (a.ord ?? 0)).forEach((e) => {
+      const k = e.date || "";
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(e);
+    });
+    const chips = [["all", "ทั้งหมด"], ["mine", "ที่ฉันเกี่ยว"], ...CATS.map((c) => [c[0], `${c[1]} ${c[2]}`])].map(([v, l]) => `<button class="z ${f === v ? "on" : ""}" data-act="moneyFilter" data-v="${esc(v)}">${esc(l)}</button>`).join("");
+    const body = [...groups.entries()].map(([d, arr]) => {
+      const u = unitOf(arr[0].cur);
+      const sum = arr.reduce((s, e) => s + toUnit(+e.amount, e.cur), 0);
+      const sameUnit = arr.every((e) => unitOf(e.cur) === u);
+      return `<div class="head"><h3>${d ? `${fmtDate(d)}${dayNo(days().find((x) => x.date === d)?.id) ? ` · วันที่ ${dayNo(days().find((x) => x.date === d).id)}` : ""}` : "ไม่ระบุวัน"}</h3><span class="num">${sameUnit ? fmtMoney(sum, u) : ""}</span></div><div class="note">${arr.map(expRow).join("")}</div>`;
+    }).join("");
+    return `<div class="zones" style="padding-top:12px">${chips}</div>${body || `<p class="empty" style="margin-top:14px">ยังไม่มีรายการ${f === "all" ? "" : "ในหมวดนี้"}</p>`}`;
+  }
+
+  function moneyPeople() {
+    const L = ledger();
+    const units = Object.keys(L);
+    const ms = st().all("member");
+    const sel = member(S.person) ? S.person : S.me && member(S.me) ? S.me : ms[0]?.id;
+    const cards = ms.map((m) => {
+      const lines = units.map((u) => {
+        const n = L[u].net[m.id] || 0, eps = u === HOME ? 0.5 : 0.01;
+        return `<span class="sub">ใช้ไป ${fmtMoney(L[u].share[m.id] || 0, u)}</span><span class="${Math.abs(n) <= eps ? "even" : n > 0 ? "pos" : "neg"} sub" style="font-weight:600">${Math.abs(n) <= eps ? "เคลียร์แล้ว" : n > 0 ? `ได้คืน ${fmtMoney(n, u)}` : `โอนเพิ่ม ${fmtMoney(-n, u)}`}</span>`;
+      }).join("");
+      return `<button class="pcard2 ${m.id === sel ? "on" : ""}" data-act="person" data-id="${esc(m.id)}">${avatar(m)}<span class="pname">${esc(m.name)}${m.id === S.me ? " (คุณ)" : ""}</span>${lines || `<span class="sub">ยังไม่มีรายการ</span>`}</button>`;
+    }).join("");
+    let detail = "";
+    const m = member(sel);
+    if (m) {
+      detail = units.map((u) => {
+        const b = L[u], share = b.share[m.id] || 0, cats = b.byCat[m.id] || {};
+        const max = Math.max(1, ...Object.values(cats));
+        const items = expenses().filter((e) => unitOf(e.cur) === u && (e.paidBy === m.id || sharesOf(e)[m.id])).sort((a, c) => (a.date || "").localeCompare(c.date || ""));
+        return `<div class="pgrid"><div class="tot"><small>จ่ายไป</small><b class="num">${fmtMoney(b.paid[m.id] || 0, u)}</b></div><div class="tot"><small>ส่วนของ${esc(m.name)} (ใช้ไปจริง)</small><b class="num">${fmtMoney(share, u)}</b></div></div>
+          <div class="head"><h3>ใช้ไปตามหมวด</h3><span>${esc(u)}</span></div>
+          <div class="note">${CATS.filter((c) => cats[c[0]]).map((c) => `<div class="cbar"><span>${c[1]} ${c[2]}</span><b class="num">${fmtMoney(cats[c[0]], u)}</b><i><em style="width:${Math.round((cats[c[0]] / max) * 100)}%"></em></i></div>`).join("") || `<p class="empty">ยังไม่มี</p>`}</div>
+          <div class="head"><h3>รายการที่${esc(m.name)}เกี่ยวข้อง</h3><span>${items.length} รายการ</span></div>
+          <div class="note">${items.map((e) => { const sh = sharesOf(e)[m.id] || 0; return `<div class="row" data-act="exp" data-id="${esc(e.id)}" style="cursor:pointer"><span style="min-width:0">${catOf(e.cat)[1]} ${esc(e.title || catOf(e.cat)[2])}<br><span class="sub">${e.date ? fmtDate(e.date) + " · " : ""}${e.paidBy === m.id ? "จ่ายเอง " + fmtMoney(+e.amount, e.cur) : "คนอื่นจ่าย"}</span></span><span class="num">${sh ? fmtMoney(sh, e.cur) : "–"}</span></div>`; }).join("") || `<p class="empty">ยังไม่มี</p>`}</div>`;
+      }).join("") || `<p class="empty" style="margin-top:12px">ยังไม่มีค่าใช้จ่าย</p>`;
+    }
+    return `<div class="pcards">${cards}</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:6px"><button class="more" data-act="addMember">+ เพิ่มเพื่อนในทริป</button></div>
+      ${detail}`;
   }
 
   // ---------- sheets ----------
@@ -695,7 +813,7 @@
         ${miniMap(day, s)}
         ${placeBlock(p)}
         ${pick}
-        <div class="btns" style="margin-top:18px"><button class="btn" data-act="editSlot" data-id="${esc(s.id)}">แก้ไข</button>${delBtn("slot:" + s.id)}</div>`,
+        <div class="btns" style="margin-top:18px"><button class="btn" data-act="expFromSlot" data-id="${esc(s.id)}">💸 จดค่าใช้จ่าย</button><button class="btn" data-act="editSlot" data-id="${esc(s.id)}">แก้ไข</button>${delBtn("slot:" + s.id)}</div>`,
       };
     },
     slotForm(sh) {
@@ -802,21 +920,53 @@
     expForm(sh) {
       const ms = st().all("member");
       if (!ms.length) return `<h2>จดค่าใช้จ่าย</h2><p class="kicker">ต้องมีคนในทริปก่อน</p><button class="btn red" data-act="who">ใส่ชื่อของคุณ</button>`;
+      const old = sh.id ? st().get("exp", sh.id) : null;
+      if (sh.id && !old) return null;
+      if (old && old.kind === "transfer") {
+        return `<h2>โอนคืนแล้ว</h2><p class="kicker">${esc(memberName(old.from))} โอนให้ ${esc(memberName(old.to))} ${fmtMoney(+old.amount, old.cur)}</p>
+          <p class="empty">ถ้ายังไม่ได้โอนจริง ลบรายการนี้ได้ ยอดจะกลับไปเป็นยอดค้าง</p><div class="btns">${delBtn("exp:" + old.id, "ลบรายการโอนนี้")}</div>`;
+      }
       const today = days().find((d) => d.date === nowIn(meta().tz || "Asia/Shanghai").date);
-      const e = sh.id ? st().get("exp", sh.id) : { title: "", amount: "", cur: meta().currency || "CNY", paidBy: S.me, among: ms.map((m) => m.id), date: today ? today.date : "" };
-      if (!e) return null;
-      const dSel = days().find((d) => d.date === e.date)?.id || "";
-      return `<h2>${sh.id ? "แก้ไขค่าใช้จ่าย" : "จดค่าใช้จ่าย"}</h2>
-        <form data-form="exp" data-id="${esc(sh.id || "")}">
-          <label class="f">ค่าอะไร</label><input class="inp" name="title" maxlength="100" value="${esc(e.title)}" placeholder="เช่น Didi ไปดิสนีย์">
-          <div class="two"><div><label class="f">จำนวนเงิน</label><input class="inp num" name="amount" inputmode="decimal" value="${esc(e.amount)}" placeholder="0"></div>
-          <div><label class="f">สกุลเงิน</label><select class="inp" name="cur">${["CNY", "THB", "USD", "JPY", "KRW", "EUR"].map((c) => opt(c, c, e.cur)).join("")}</select></div></div>
-          <div class="two"><div><label class="f">ใครจ่าย</label><select class="inp" name="paidBy">${ms.map((m) => opt(m.id, m.name, e.paidBy)).join("")}</select></div>
-          <div><label class="f">วัน</label><select class="inp" name="dayId">${dayOptions(dSel, true)}</select></div></div>
-          <label class="f">หารกับใครบ้าง</label><div class="checks">${ms.map((m) => `<label><input type="checkbox" name="among" value="${esc(m.id)}" ${(e.among || []).includes(m.id) ? "checked" : ""}> ${esc(m.name)}</label>`).join("")}</div>
+      const slot = sh.slotId ? st().get("slot", sh.slotId) : null;
+      const d = S.draft || (S.draft = old ? JSON.parse(JSON.stringify(old)) : {
+        title: sh.title || "", amount: "", cur: tripCur(), cat: sh.cat || "food", paidBy: S.me || ms[0].id,
+        split: "equal", among: ms.map((m) => m.id), shares: {}, date: slot ? st().get("day", slot.dayId)?.date || "" : today ? today.date : "", slotId: sh.slotId || "",
+      });
+      const amt = parseFloat(String(d.amount).replace(/,/g, "")) || 0;
+      const dayId = days().find((x) => x.date === d.date)?.id || "";
+      const daySlots = dayId ? slotsOf(dayId) : [];
+      const cnt = (d.among || []).filter((id) => member(id)).length;
+      const customSum = Object.values(d.shares || {}).reduce((s, v) => s + (parseFloat(v) || 0), 0);
+      const left = Math.round((amt - customSum) * 100) / 100;
+      const conv = rate() && d.cur !== HOME && amt ? `≈ ${fmtMoney(amt * rate(), HOME)}` : "";
+      return `<h2>${old ? "แก้ไขค่าใช้จ่าย" : "จดค่าใช้จ่าย"}</h2>
+        <form data-form="exp" data-id="${esc(sh.id || "")}" autocomplete="off">
+          <div class="amtbox"><button type="button" class="curbtn" data-act="expCur">${curSym(d.cur).trim()}</button>
+            <input class="amt num" name="amount" inputmode="decimal" value="${esc(d.amount)}" placeholder="0" aria-label="จำนวนเงิน" data-draft="amount"></div>
+          <p class="conv">${conv || `${d.cur} · แตะ ${esc(curSym(d.cur).trim())} เพื่อสลับเป็น${d.cur === HOME ? "หยวน" : "บาท"}`}</p>
+          <label class="f">ค่าอะไร</label>
+          <div class="checks">${CATS.map((c) => `<label class="${d.cat === c[0] ? "on" : ""}"><input type="radio" name="cat" value="${c[0]}" ${d.cat === c[0] ? "checked" : ""} data-draft="cat"> ${c[1]} ${c[2]}</label>`).join("")}</div>
+          <input class="inp" name="title" maxlength="100" value="${esc(d.title)}" placeholder="รายละเอียด (ไม่ใส่ก็ได้) เช่น Didi ไปดิสนีย์" style="margin-top:8px" data-draft="title">
+          <label class="f">ใครจ่าย</label>
+          <div class="payers">${ms.map((m) => `<label class="${d.paidBy === m.id ? "on" : ""}"><input type="radio" name="paidBy" value="${esc(m.id)}" ${d.paidBy === m.id ? "checked" : ""} data-draft="paidBy">${avatar(m, "sm")} ${esc(m.name)}</label>`).join("")}</div>
+          <label class="f">หารยังไง</label>
+          <div class="seg wide">${[["equal", "หารเท่ากัน"], ["custom", "ใส่ยอดเอง"], ["none", "ของส่วนตัว"]].map(([v, l]) => `<button type="button" class="${d.split === v ? "on" : ""}" data-act="expSplit" data-v="${v}">${l}</button>`).join("")}</div>
+          ${d.split === "equal" ? `<div class="checks" style="margin-top:8px">${ms.map((m) => `<label class="${(d.among || []).includes(m.id) ? "on" : ""}"><input type="checkbox" name="among" value="${esc(m.id)}" ${(d.among || []).includes(m.id) ? "checked" : ""} data-draft="among"> ${esc(m.name)}</label>`).join("")}</div>
+            <p class="conv">${cnt ? `${cnt} คน · คนละ ${fmtMoney(amt / cnt, d.cur)}` : "เลือกคนที่หารอย่างน้อย 1 คน"}</p>`
+          : d.split === "custom" ? `<div class="custom">${ms.map((m) => `<label>${avatar(m, "sm")} <span>${esc(m.name)}</span><input class="inp num" inputmode="decimal" name="share_${esc(m.id)}" value="${esc((d.shares || {})[m.id] ?? "")}" placeholder="0" data-draft="share" data-m="${esc(m.id)}"></label>`).join("")}</div>
+            <p class="conv ${Math.abs(left) < 0.01 ? "pos" : "neg"}">${Math.abs(left) < 0.01 ? "ยอดครบพอดี" : left > 0 ? `เหลืออีก ${fmtMoney(left, d.cur)} ที่ยังไม่ได้แบ่ง` : `เกินมา ${fmtMoney(-left, d.cur)}`}</p>`
+          : `<p class="conv">นับเป็นค่าใช้จ่ายของ${esc(memberName(d.paidBy))}คนเดียว ไม่ต้องเคลียร์กับใคร แต่จะรวมในสรุปรายคน</p>`}
+          <div class="two"><div><label class="f">วัน</label><select class="inp" name="dayId" data-draft="day">${dayOptions(dayId, true)}</select></div>
+          <div><label class="f">ผูกกับแผน (ไม่บังคับ)</label><select class="inp" name="slotId" data-draft="slotId">${opt("", "ไม่ผูก", d.slotId)}${daySlots.map((s) => opt(s.id, `${String(s.time).split(/[–-]/)[0].replace(/^ราว\s*/, "")} ${slotLabel(s)}`, d.slotId)).join("")}</select></div></div>
           <div class="err" id="err"></div>
-          <div class="btns" style="margin-top:12px">${sh.id ? delBtn("exp:" + sh.id) : `<button type="button" class="btn" data-act="closeSheet">ยกเลิก</button>`}<button class="btn red">บันทึก</button></div>
+          <div class="btns" style="margin-top:12px">${old ? delBtn("exp:" + old.id) : `<button type="button" class="btn" data-act="closeSheet">ยกเลิก</button>`}<button class="btn red">บันทึก</button></div>
         </form>`;
+    },
+    rate() {
+      const r = rate();
+      return `<h2>เรตของแก๊ง</h2><p class="kicker">ตกลงกันในแก๊งแล้วใส่ค่าเดียว ใช้แปลงหยวนเป็นบาททั้งทริป ทั้งตอนสรุปและตอนเคลียร์เงิน</p>
+        <form data-form="rate"><div class="ratebox"><span>1 หยวน =</span><input class="inp num" name="rate" inputmode="decimal" value="${r || ""}" placeholder="เช่น 4.75" style="max-width:140px"><span>บาท</span></div>
+        <div class="err" id="err"></div><div class="btns">${r ? `<button type="button" class="btn quiet" data-act="rateClear">ไม่ใช้เรต</button>` : `<button type="button" class="btn" data-act="closeSheet">ยกเลิก</button>`}<button class="btn red">บันทึกเรต</button></div></form>`;
     },
     blank() {
       return `<h2>เริ่มทริปใหม่</h2>
@@ -896,9 +1046,22 @@
     claim: async (d) => { if (needMe()) return; await save("task", d.id, { assignee: S.me }); toast("รับเรื่องนี้แล้ว ขอบคุณที่ช่วยนะ"); },
     setAssignee: async (d) => { closeSheet(); await save("task", d.id, { assignee: d.m }); },
     toggleTask: async (d) => { const t = st().get("task", d.id); if (t) await save("task", d.id, { done: !t.done, doneBy: S.me || "" }); },
-    newExp: () => openSheet({ type: "expForm", form: true }),
-    exp: (d) => openSheet({ type: "expForm", id: d.id, form: true }),
-    closeSheet,
+    newExp: () => { S.draft = null; openSheet({ type: "expForm", form: true }); },
+    expFromSlot: (d) => { const s = st().get("slot", d.id); if (!s) return; S.draft = null; openSheet({ type: "expForm", form: true, slotId: s.id, title: slotLabel(s), cat: { meal: "food", move: "travel", shop: "shop", rest: "stay" }[kindOf(s)] || "ticket" }); },
+    exp: (d) => { S.draft = null; openSheet({ type: "expForm", id: d.id, form: true }); },
+    moneyView: (d) => { S.moneyView = d.v; render(); window.scrollTo(0, 0); },
+    moneyFilter: (d) => { S.moneyFilter = d.v; render(); },
+    person: (d) => { S.person = d.id; render(); },
+    rate: () => openSheet({ type: "rate", form: true }),
+    rateClear: async () => { closeSheet(); await save("meta", "trip", { rate: 0 }); toast("เลิกใช้เรตแล้ว ยอดจะแยกตามสกุลเงิน"); },
+    expCur: () => { const f = $("form[data-form=exp]", sheetRoot); readDraft(f); S.draft.cur = S.draft.cur === HOME ? tripCur() : HOME; renderSheet(); },
+    expSplit: (d) => { const f = $("form[data-form=exp]", sheetRoot); readDraft(f); S.draft.split = d.v; renderSheet(); },
+    settleDone: async (d) => {
+      const amt = Math.round(parseFloat(d.amt) * 100) / 100;
+      await save("exp", "x" + uid(), { kind: "transfer", from: d.from, to: d.to, amount: amt, cur: d.u, date: nowIn(meta().tz || "Asia/Shanghai").date, by: S.me || "", ord: Date.now() });
+      toast(`บันทึกแล้ว ${memberName(d.from)} โอนให้ ${memberName(d.to)} ${fmtMoney(amt, d.u)}`);
+    },
+    closeSheet: () => { S.draft = null; closeSheet(); },
     taxi: (d) => { const p = st().get("place", d.id); if (p) taxiFull(p); },
     vote: async (d) => {
       if (needMe()) return;
@@ -922,6 +1085,21 @@
       toast("ลบแล้ว");
     },
   };
+
+  // ---------- ฟอร์มค่าใช้จ่าย: เก็บค่าที่กรอกไว้ระหว่างสลับตัวเลือก ----------
+  function readDraft(f) {
+    if (!f || !S.draft) return;
+    const d = S.draft, fd = new FormData(f);
+    d.amount = fd.get("amount") ?? d.amount;
+    d.title = fd.get("title") ?? d.title;
+    d.cat = fd.get("cat") || d.cat;
+    d.paidBy = fd.get("paidBy") || d.paidBy;
+    if (d.split === "equal" && f.querySelector("[name=among]")) d.among = fd.getAll("among");
+    if (d.split === "custom") { d.shares = {}; f.querySelectorAll("[data-m]").forEach((i) => { if (i.value !== "") d.shares[i.dataset.m] = i.value; }); }
+    const day = st().get("day", fd.get("dayId"));
+    const nd = day ? day.date : "";
+    if (nd !== d.date) { d.date = nd; d.slotId = ""; } else d.slotId = fd.get("slotId") || "";
+  }
 
   // ---------- รูปแผนที่รายวัน ----------
   async function setDayImage(dayId, ref, by) {
@@ -1060,18 +1238,35 @@
       toast("เสนอร้านแล้ว รอเพื่อนมาโหวต");
     },
     async exp(fd, f) {
-      const title = String(fd.get("title") || "").trim();
-      const amount = parseFloat(String(fd.get("amount") || "").replace(/,/g, ""));
-      const among = fd.getAll("among");
-      if (!title) return err("ใส่ว่าเป็นค่าอะไร");
+      const d = S.draft || {};
+      readDraft(f);
+      const amount = parseFloat(String(d.amount || "").replace(/,/g, ""));
       if (!isFinite(amount) || amount <= 0) return err("ใส่จำนวนเงินมากกว่า 0");
-      if (!among.length) return err("เลือกคนที่หารอย่างน้อย 1 คน");
-      const d = st().get("day", fd.get("dayId"));
+      if (!member(d.paidBy)) return err("เลือกว่าใครจ่าย");
+      const data = { kind: "expense", title: String(d.title || "").trim(), amount: Math.round(amount * 100) / 100, cur: d.cur, cat: d.cat || "other",
+        paidBy: d.paidBy, split: d.split || "equal", among: [], shares: {}, date: d.date || "", slotId: d.slotId || "", by: S.me || "" };
+      if (data.split === "equal") {
+        data.among = (d.among || []).filter((id) => member(id));
+        if (!data.among.length) return err("เลือกคนที่หารอย่างน้อย 1 คน");
+      } else if (data.split === "custom") {
+        Object.entries(d.shares || {}).forEach(([id, v]) => { const x = parseFloat(v); if (member(id) && x > 0) data.shares[id] = Math.round(x * 100) / 100; });
+        const sum = Object.values(data.shares).reduce((s, v) => s + v, 0);
+        if (Math.abs(sum - data.amount) >= 0.01) return err(sum < data.amount ? `ยังแบ่งไม่ครบ เหลืออีก ${fmtMoney(data.amount - sum, data.cur)}` : `แบ่งเกินมา ${fmtMoney(sum - data.amount, data.cur)}`);
+        data.among = Object.keys(data.shares);
+      } else data.among = [data.paidBy];
       const id = f.dataset.id || "e" + uid();
-      const data = { title, amount: Math.round(amount * 100) / 100, cur: fd.get("cur"), paidBy: fd.get("paidBy"), among, date: d ? d.date : "", by: S.me };
       if (!f.dataset.id) data.ord = Date.now();
+      S.draft = null;
       closeSheet();
       await save("exp", id, data);
+      toast(f.dataset.id ? "แก้ไขแล้ว" : `จดแล้ว ${fmtMoney(data.amount, data.cur)}`);
+    },
+    async rate(fd) {
+      const r = parseFloat(String(fd.get("rate") || "").replace(/,/g, ""));
+      if (!isFinite(r) || r <= 0 || r > 1000) return err("ใส่เรตเป็นตัวเลข เช่น 4.75");
+      closeSheet();
+      await save("meta", "trip", { rate: Math.round(r * 10000) / 10000, homeCur: HOME });
+      toast(`ตั้งเรตแล้ว 1 หยวน = ${r} บาท`);
     },
     async blank(fd) {
       const title = String(fd.get("title") || "").trim();
@@ -1124,6 +1319,27 @@
     if (f) uploadDayImage(z.dataset.drop, f);
   });
   document.addEventListener("input", (e) => { if (e.target.id === "q") { S.q = e.target.value; render(); } });
+  // ฟอร์มค่าใช้จ่าย: อัปเดตยอดต่อคน/ยอดที่เหลือทันทีโดยไม่เสียตำแหน่งเคอร์เซอร์
+  document.addEventListener("change", (e) => {
+    const f = e.target.closest && e.target.closest("form[data-form=exp]");
+    if (!f || !S.draft) return;
+    if (["cat", "paidBy", "among", "dayId", "slotId"].includes(e.target.name)) { readDraft(f); renderSheet(); }
+  });
+  document.addEventListener("input", (e) => {
+    const f = e.target.closest && e.target.closest("form[data-form=exp]");
+    if (!f || !S.draft || !["amount"].includes(e.target.name) && !e.target.dataset.m) return;
+    readDraft(f);
+    const conv = f.querySelectorAll(".conv");
+    const d = S.draft, amt = parseFloat(String(d.amount).replace(/,/g, "")) || 0;
+    if (conv[0]) conv[0].textContent = rate() && d.cur !== HOME && amt ? `≈ ${fmtMoney(amt * rate(), HOME)}` : `${d.cur} · แตะ ${curSym(d.cur).trim()} เพื่อสลับเป็น${d.cur === HOME ? "หยวน" : "บาท"}`;
+    const last = conv[conv.length - 1];
+    if (d.split === "equal" && last) { const n = (d.among || []).filter((id) => member(id)).length; last.textContent = n ? `${n} คน · คนละ ${fmtMoney(amt / n, d.cur)}` : "เลือกคนที่หารอย่างน้อย 1 คน"; }
+    if (d.split === "custom" && last) {
+      const left = Math.round((amt - Object.values(d.shares || {}).reduce((s, v) => s + (parseFloat(v) || 0), 0)) * 100) / 100;
+      last.className = "conv " + (Math.abs(left) < 0.01 ? "pos" : "neg");
+      last.textContent = Math.abs(left) < 0.01 ? "ยอดครบพอดี" : left > 0 ? `เหลืออีก ${fmtMoney(left, d.cur)} ที่ยังไม่ได้แบ่ง` : `เกินมา ${fmtMoney(-left, d.cur)}`;
+    }
+  });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { document.querySelector(".taxifull")?.remove(); if (S.sheet) closeSheet(); else if (S.sel) { S.sel = null; render(); } } });
   window.addEventListener("hashchange", () => location.reload());
   setInterval(() => { if (S.store && S.tab === "plan" && !S.sheet) render(); }, 60000);

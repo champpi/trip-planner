@@ -89,6 +89,32 @@
   async function save(kind, id, data) {
     try { return await st().put(kind, id, data, meName()); } catch (e) { console.error(e); toast("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"); }
   }
+  // toast ที่มีปุ่ม เช่น "เลิกทำ"
+  function toastAction(msg, label, fn) {
+    document.querySelectorAll(".toast").forEach((t) => t.remove());
+    const t = document.createElement("div");
+    t.className = "toast act";
+    t.setAttribute("role", "status");
+    const span = document.createElement("span"); span.textContent = msg;
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+    b.addEventListener("click", (e) => { e.stopPropagation(); t.remove(); fn(); });
+    t.append(span, b);
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 6000);
+  }
+  // สลับช่วงเวลาของสองการ์ดในแผน: การ์ดย้ายไปอยู่เวลาของอีกใบ (เวลาเริ่ม เวลาจบ และลำดับ)
+  async function swapSlots(aId, bId, quiet) {
+    const a = st().get("slot", aId), b = st().get("slot", bId);
+    if (!a || !b || a.id === b.id) return;
+    const ta = { time: a.time, end: a.end ?? "", ord: a.ord ?? 0 }, tb = { time: b.time, end: b.end ?? "", ord: b.ord ?? 0 };
+    try {
+      await st().bulk([{ kind: "slot", id: a.id, data: { ...a, ...tb } }, { kind: "slot", id: b.id, data: { ...b, ...ta } }]);
+    } catch (e) { console.error(e); toast("สลับไม่สำเร็จ ลองใหม่อีกครั้ง"); return; }
+    if (quiet) return;
+    const hhmm = (t) => String(t).replace(/^ราว\s*/, "").split(/[–-]/)[0].trim();
+    const name = (s) => s.short || showTitle(s);
+    toastAction(`ย้าย "${name(a)}" ไป ${hhmm(tb.time)} แล้ว`, "เลิกทำ", () => swapSlots(aId, bId, true));
+  }
   async function remove(kind, id) {
     try { await st().del(kind, id); } catch (e) { console.error(e); toast("ลบไม่สำเร็จ ลองใหม่อีกครั้ง"); }
   }
@@ -230,6 +256,7 @@
   // ---------- render ----------
   function render() {
     if (!st() || st().isEmpty()) return;
+    if (S.drag) { S.drag.pending = true; return; } // อย่าวาดใหม่ระหว่างลากการ์ด เดี๋ยวการ์ดหลุดมือ
     const a = document.activeElement;
     const keepQ = a && a.id === "q" ? a.selectionStart : null;
     const views = { plan: viewPlan, places: viewPlaces, prep: viewPrep, money: viewMoney };
@@ -432,7 +459,7 @@
       return `<li><button class="stop ${now ? "now" : ""} ${past ? "past" : ""} ${S.sel === s.id ? "sel" : ""}" data-act="row" data-id="${esc(s.id)}">
         <span class="st num">${esc(t)}</span><span class="sic k-${kindOf(s)}" title="${esc(slotIcon(s)[1])}" aria-hidden="true">${slotIcon(s)[0]}</span>
         <span class="sx"><span class="sn">${now ? `<em>ตอนนี้</em>` : ""}${esc(s.short ? (s.chosen ? `${s.short} · ${s.chosen}` : s.short) : showTitle(s))}</span>${sub ? `<span class="ss ${subCls}">${esc(sub)}</span>` : ""}</span>
-        ${ph ? `<img class="sp" src="${esc(safeImg(ph.photo))}" alt="" loading="lazy">` : `<span class="sp none"></span>`}
+        ${ph ? `<img class="sp" src="${esc(safeImg(ph.photo))}" alt="" loading="lazy" draggable="false">` : `<span class="sp none"></span>`}
       </button></li>`;
     }).join("");
 
@@ -884,6 +911,9 @@
         ${miniMap(day, s)}
         ${placeBlock(p)}
         ${pick}
+        ${slotsOf(s.dayId).length > 1 ? `<label class="f" for="swap-${esc(s.id)}">สลับเวลากับช่วงอื่น</label>
+        <select class="inp" id="swap-${esc(s.id)}" data-swap="${esc(s.id)}"><option value="">เลือกช่วงที่จะสลับด้วย</option>${slotsOf(s.dayId).filter((x) => x.id !== s.id).map((x) => `<option value="${esc(x.id)}">${esc(String(x.time).replace(/^ราว\s*/, "").split(/[–-]/)[0].trim())} · ${esc(x.short || showTitle(x))}</option>`).join("")}</select>
+        <p class="hint">หรือกดค้างที่การ์ดในหน้าแผนแล้วลากไปวางบนการ์ดอื่น</p>` : ""}
         <div class="btns" style="margin-top:18px"><button class="btn" data-act="expFromSlot" data-id="${esc(s.id)}">💸 จดค่าใช้จ่าย</button><button class="btn" data-act="editSlot" data-id="${esc(s.id)}">แก้ไข</button>${delBtn("slot:" + s.id)}</div>`,
       };
     },
@@ -1532,6 +1562,108 @@
     refreshExpTexts(f);
     const er = f.querySelector("#err"); if (er) er.textContent = "";
   });
+  // สลับเวลาในแผนจากหน้าแผน: กดค้างที่การ์ดแล้วลากไปวางบนการ์ดอื่น
+  document.addEventListener("change", (e) => {
+    const sel = e.target.closest && e.target.closest("select[data-swap]");
+    if (!sel || !sel.value) return;
+    const a = sel.dataset.swap, b = sel.value;
+    closeSheet();
+    swapSlots(a, b);
+  });
+  (() => {
+    const HOLD = 380, SLOP = 8;
+    let p = null, suppress = false;
+    const timeOf = (el) => el.querySelector(".st");
+    const clearTarget = () => {
+      if (!S.drag || !S.drag.target) return;
+      const t = S.drag.target;
+      t.classList.remove("droptarget");
+      timeOf(t).textContent = t.dataset.t0;
+      timeOf(S.drag.el).textContent = S.drag.el.dataset.t0;
+      S.drag.el.querySelector(".swapline")?.remove();
+      S.drag.el.classList.remove("over");
+      S.drag.target = null;
+    };
+    const start = (el, x, y) => {
+      const r = el.getBoundingClientRect();
+      el.dataset.t0 = timeOf(el).textContent;
+      el.classList.add("lifted");
+      document.body.classList.add("dragging");
+      S.drag = { el, id: el.dataset.id, y0: y, top: r.top, target: null, pending: false };
+      navigator.vibrate?.(12);
+    };
+    const move = (x, y) => {
+      const d = S.drag;
+      if (!d.el.isConnected) return cancel();
+      d.el.style.transform = `translateY(${y - d.y0}px) scale(1.03)`;
+      const under = document.elementFromPoint(x, y)?.closest(".stop");
+      const tgt = under && under !== d.el && under.closest(".stops") === d.el.closest(".stops") ? under : null;
+      if (tgt === d.target) return;
+      clearTarget();
+      if (!tgt) return;
+      tgt.dataset.t0 = timeOf(tgt).textContent;
+      tgt.classList.add("droptarget");
+      // พรีวิว: การ์ดที่ลากจะได้เวลาของใบที่วางทับ และกลับกัน
+      timeOf(d.el).textContent = tgt.dataset.t0;
+      timeOf(tgt).textContent = d.el.dataset.t0;
+      const line = document.createElement("span");
+      line.className = "ss swapline";
+      line.textContent = `สลับกับ ${tgt.querySelector(".sn")?.textContent || ""}`;
+      d.el.querySelector(".sx")?.appendChild(line);
+      d.el.classList.add("over");
+      d.target = tgt;
+      navigator.vibrate?.(6);
+    };
+    const finish = () => {
+      const d = S.drag;
+      if (!d) return;
+      const target = d.target ? d.target.dataset.id : null;
+      clearTarget();
+      d.el.classList.remove("lifted");
+      d.el.style.transform = "";
+      document.body.classList.remove("dragging");
+      S.drag = null;
+      suppress = true; setTimeout(() => { suppress = false; }, 400);
+      if (target) swapSlots(d.id, target); else if (d.pending) render();
+    };
+    function cancel() { if (S.drag) { clearTarget(); finish(); } }
+    const arm = (el, x, y) => {
+      clearTimeout(p?.timer);
+      p = { el, x, y, timer: setTimeout(() => { if (p && p.el.isConnected) start(p.el, x, y); p = null; }, HOLD) };
+    };
+    const disarm = () => { if (p) { clearTimeout(p.timer); p = null; } };
+    const stopEl = (t) => t.closest && t.closest(".stops .stop");
+
+    // นิ้ว
+    document.addEventListener("touchstart", (e) => {
+      const el = stopEl(e.target);
+      if (!el || e.touches.length !== 1) return disarm();
+      arm(el, e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    document.addEventListener("touchmove", (e) => {
+      const t = e.touches[0];
+      if (S.drag) { if (e.cancelable) e.preventDefault(); move(t.clientX, t.clientY); return; }
+      if (p && Math.hypot(t.clientX - p.x, t.clientY - p.y) > SLOP) disarm();
+    }, { passive: false });
+    document.addEventListener("touchend", () => { disarm(); finish(); });
+    document.addEventListener("touchcancel", () => { disarm(); if (S.drag) { clearTarget(); finish(); } });
+    // เมาส์
+    document.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.sourceCapabilities?.firesTouchEvents) return;
+      const el = stopEl(e.target);
+      if (el) arm(el, e.clientX, e.clientY);
+    });
+    document.addEventListener("mousemove", (e) => {
+      if (S.drag) { e.preventDefault(); move(e.clientX, e.clientY); return; }
+      if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > SLOP) disarm();
+    });
+    document.addEventListener("mouseup", () => { disarm(); finish(); });
+    // หลังกดค้าง ไม่ต้องเปิดรายละเอียด และไม่ต้องขึ้นเมนูของเบราว์เซอร์
+    document.addEventListener("click", (e) => { if (suppress && stopEl(e.target)) { e.stopPropagation(); e.preventDefault(); suppress = false; } }, true);
+    document.addEventListener("contextmenu", (e) => { if (stopEl(e.target) && (p || S.drag)) e.preventDefault(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.drag) { clearTarget(); finish(); } });
+  })();
+
   // ลากหน้าต่างลงเพื่อปิด: เลื่อนจนถึงบนสุดแล้วลากต่อ หน้าต่างจะตามนิ้ว ปล่อยไกลพอหรือปัดเร็วจะปิด ไม่งั้นเด้งกลับ
   (() => {
     let g = null;

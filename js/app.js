@@ -1532,6 +1532,50 @@
     refreshExpTexts(f);
     const er = f.querySelector("#err"); if (er) er.textContent = "";
   });
+  // ลากหน้าต่างลงเพื่อปิด: เลื่อนจนถึงบนสุดแล้วลากต่อ หน้าต่างจะตามนิ้ว ปล่อยไกลพอหรือปัดเร็วจะปิด ไม่งั้นเด้งกลับ
+  (() => {
+    let g = null;
+    const reset = (sheet, scrim) => { sheet.style.transition = "transform .2s ease"; sheet.style.transform = ""; scrim.style.transition = "background-color .2s ease"; scrim.style.backgroundColor = ""; };
+    sheetRoot.addEventListener("touchstart", (e) => {
+      const sheet = e.target.closest && e.target.closest(".sheet");
+      if (!sheet || e.touches.length !== 1 || e.target.closest("textarea, select, input[type=range]")) { g = null; return; }
+      const t = e.touches[0];
+      g = { sheet, scrim: sheet.parentElement, x0: t.clientX, y0: t.clientY, lastY: t.clientY, base: null, dir: null, pts: [] };
+    }, { passive: true });
+    sheetRoot.addEventListener("touchmove", (e) => {
+      if (!g) return;
+      const t = e.touches[0], y = t.clientY;
+      if (!g.dir) {
+        const dx = Math.abs(t.clientX - g.x0), dy = Math.abs(y - g.y0);
+        if (dx < 6 && dy < 6) return;
+        g.dir = dx > dy ? "x" : "y";
+      }
+      if (g.dir !== "y") return;
+      // เริ่มดึงหน้าต่างเมื่อเนื้อหาอยู่บนสุดแล้วและนิ้วยังลากลง (รวมกรณีเลื่อนขึ้นจนสุดแล้วลากต่อในจังหวะเดียวกัน)
+      if (g.base == null && g.sheet.scrollTop <= 0 && y > g.lastY) { g.base = y; g.sheet.style.transition = "none"; g.scrim.style.transition = "none"; }
+      g.lastY = y;
+      if (g.base == null) return;
+      const d = Math.max(0, y - g.base);
+      if (e.cancelable) e.preventDefault();
+      g.sheet.style.transform = d ? `translateY(${d}px)` : "";
+      g.scrim.style.backgroundColor = `rgba(36,26,19,${(0.45 * Math.max(0, 1 - d / (g.sheet.offsetHeight || 1))).toFixed(3)})`;
+      g.pts.push([e.timeStamp, y]); if (g.pts.length > 5) g.pts.shift();
+    }, { passive: false });
+    const end = () => {
+      if (!g || g.base == null) { g = null; return; }
+      const { sheet, scrim, pts } = g;
+      const d = Math.max(0, g.lastY - g.base);
+      const v = pts.length > 1 ? (pts[pts.length - 1][1] - pts[0][1]) / Math.max(1, pts[pts.length - 1][0] - pts[0][0]) : 0;
+      g = null;
+      if (d > Math.min(140, sheet.offsetHeight * 0.3) || (v > 0.4 && d > 30)) {
+        sheet.style.transition = "transform .18s ease-in"; sheet.style.transform = "translateY(110%)";
+        scrim.style.transition = "background-color .18s ease-in"; scrim.style.backgroundColor = "rgba(36,26,19,0)";
+        setTimeout(() => { if (sheet.isConnected) closeSheet(); }, 170);
+      } else reset(sheet, scrim);
+    };
+    sheetRoot.addEventListener("touchend", end);
+    sheetRoot.addEventListener("touchcancel", end);
+  })();
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { document.querySelector(".taxifull")?.remove(); if (S.sheet) closeSheet(); else if (S.sel) { S.sel = null; render(); } } });
   window.addEventListener("hashchange", () => location.reload());
   setInterval(() => { if (S.store && S.tab === "plan" && !S.sheet) render(); }, 60000);

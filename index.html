@@ -204,8 +204,8 @@ img{display:block;max-width:100%}
 .nav button.on{color:var(--red);font-weight:700}
 
 /* ---------- sheets ---------- */
-.scrim{position:fixed;inset:0;background:rgba(36,26,19,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center;animation:fade .15s ease}
-.sheet{background:var(--paper);width:100%;max-width:560px;max-height:90vh;overflow-y:auto;border-radius:24px 24px 0 0;padding:0 0 calc(24px + env(safe-area-inset-bottom));animation:up .22s ease}
+.scrim{position:fixed;inset:0;overscroll-behavior:contain;touch-action:pan-y;background:rgba(36,26,19,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center;animation:fade .15s ease}
+.sheet{background:var(--paper);width:100%;max-width:560px;max-height:90vh;overflow-y:auto;overscroll-behavior:contain;will-change:transform;border-radius:24px 24px 0 0;padding:0 0 calc(24px + env(safe-area-inset-bottom));animation:up .22s ease}
 .sheet .in{padding:6px 20px 0}
 .grab{width:42px;height:5px;border-radius:3px;background:var(--line);margin:9px auto 8px}
 .sheet .cover{position:relative;aspect-ratio:16/10;overflow:hidden;background:var(--paper2)}

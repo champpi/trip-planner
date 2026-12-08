@@ -530,10 +530,35 @@
   const expenses = () => st().all("exp").filter((e) => e.kind !== "transfer");
   const transfers = () => st().all("exp").filter((e) => e.kind === "transfer");
 
+  const num = (v) => parseFloat(String(v ?? "").replace(/,/g, "")) || 0;
+  const r2 = (x) => Math.round(x * 100) / 100;
+  // ใครออกเงินตอนจ่ายจริงเท่าไร: รายการเก่ามีแค่ paidBy, รายการใหม่ที่หลายคนช่วยจ่ายมี paid {id: ยอด}
+  function paidOf(e) {
+    const out = {};
+    if (e.paid && typeof e.paid === "object" && Object.keys(e.paid).length) Object.entries(e.paid).forEach(([id, v]) => { if (+v > 0) out[id] = +v; });
+    else if (e.paidBy) out[e.paidBy] = +e.amount;
+    return out;
+  }
+  const payerIds = (e) => Object.keys(paidOf(e)).filter((id) => member(id));
+  const payerNames = (e) => payerIds(e).map(memberName).join(" + ") || "ไม่ระบุ";
+
   // ส่วนที่แต่ละคนต้องรับผิดชอบของรายการหนึ่ง (หน่วยเดียวกับ amount ของรายการ)
   function sharesOf(e) {
     const ok = (id) => !!member(id);
-    if (e.split === "none") return ok(e.paidBy) ? { [e.paidBy]: +e.amount } : {};
+    if (e.split === "none") { const out = {}; Object.entries(paidOf(e)).forEach(([id, v]) => { if (ok(id)) out[id] = v; }); return out; }
+    if (e.split === "group") {
+      // แบ่งเป็นกลุ่ม: แต่ละกลุ่มมีจำนวนคน (หรือยอดเงิน) และคนที่ออกส่วนนั้น ซึ่งหารกันเท่า ๆ
+      const gs = Array.isArray(e.groups) ? e.groups : [];
+      const heads = gs.reduce((s, g) => s + (+g.n || 0), 0);
+      const out = {};
+      gs.forEach((g) => {
+        const by = (g.by || []).filter(ok);
+        const cost = e.groupBy === "amount" ? +g.amt || 0 : heads ? (+e.amount * (+g.n || 0)) / heads : 0;
+        if (!by.length || !(cost > 0)) return;
+        by.forEach((id) => { out[id] = (out[id] || 0) + cost / by.length; });
+      });
+      return out;
+    }
     if (e.split === "custom") {
       const out = {};
       Object.entries(e.shares || {}).forEach(([id, v]) => { if (ok(id) && +v > 0) out[id] = +v; });
@@ -553,8 +578,11 @@
       if (!(+e.amount > 0)) return;
       const u = unitOf(e.cur), b = get(u), amt = toUnit(+e.amount, e.cur);
       b.total += amt;
-      b.paid[e.paidBy] = (b.paid[e.paidBy] || 0) + amt;
-      b.net[e.paidBy] = (b.net[e.paidBy] || 0) + amt;
+      Object.entries(paidOf(e)).forEach(([id, v]) => {
+        const x = toUnit(v, e.cur);
+        b.paid[id] = (b.paid[id] || 0) + x;
+        b.net[id] = (b.net[id] || 0) + x;
+      });
       Object.entries(sharesOf(e)).forEach(([id, v]) => {
         const x = toUnit(v, e.cur);
         b.share[id] = (b.share[id] || 0) + x;
@@ -631,15 +659,16 @@
   function expRow(e) {
     const c = catOf(e.cat);
     const myShare = S.me ? sharesOf(e)[S.me] || 0 : 0;
-    const how = e.split === "none" ? "ของส่วนตัว" : e.split === "custom" ? "แบ่งตามยอดที่ใส่" : `หาร ${(e.among || []).filter((id) => member(id)).length} คน`;
+    const how = e.split === "none" ? "ของส่วนตัว" : e.split === "custom" ? "แบ่งตามยอดที่ใส่" : e.split === "group" ? `แบ่ง ${(e.groups || []).length} กลุ่ม` : `หาร ${(e.among || []).filter((id) => member(id)).length} คน`;
+    const pids = payerIds(e);
     return `<div class="erow" data-act="exp" data-id="${esc(e.id)}"><span class="ecat" aria-hidden="true">${c[1]}</span>
-      <span class="emid"><b>${esc(e.title || c[2])}</b><span class="sub">${avatar(member(e.paidBy), "sm")} ${esc(memberName(e.paidBy))} จ่าย · ${how}</span></span>
+      <span class="emid"><b>${esc(e.title || c[2])}</b><span class="sub">${pids.map((id) => avatar(member(id), "sm")).join("")} ${esc(payerNames(e))} จ่าย · ${how}</span></span>
       <span class="eamt"><b class="num">${fmtMoney(+e.amount, e.cur)}</b>${S.me && myShare ? `<span class="sub">ส่วนของฉัน ${fmtMoney(myShare, e.cur)}</span>` : ""}</span></div>`;
   }
   function moneyList() {
     const f = S.moneyFilter || "all";
     let list = expenses();
-    if (f === "mine") list = list.filter((e) => e.paidBy === S.me || sharesOf(e)[S.me]);
+    if (f === "mine") list = list.filter((e) => paidOf(e)[S.me] || sharesOf(e)[S.me]);
     else if (f !== "all") list = list.filter((e) => (e.cat || "other") === f);
     const groups = new Map();
     list.sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.ord ?? 0) - (a.ord ?? 0)).forEach((e) => {
@@ -675,12 +704,12 @@
       detail = units.map((u) => {
         const b = L[u], share = b.share[m.id] || 0, cats = b.byCat[m.id] || {};
         const max = Math.max(1, ...Object.values(cats));
-        const items = expenses().filter((e) => unitOf(e.cur) === u && (e.paidBy === m.id || sharesOf(e)[m.id])).sort((a, c) => (a.date || "").localeCompare(c.date || ""));
+        const items = expenses().filter((e) => unitOf(e.cur) === u && (paidOf(e)[m.id] || sharesOf(e)[m.id])).sort((a, c) => (a.date || "").localeCompare(c.date || ""));
         return `<div class="pgrid"><div class="tot"><small>จ่ายไป</small><b class="num">${fmtMoney(b.paid[m.id] || 0, u)}</b></div><div class="tot"><small>ส่วนของ${esc(m.name)} (ใช้ไปจริง)</small><b class="num">${fmtMoney(share, u)}</b></div></div>
           <div class="head"><h3>ใช้ไปตามหมวด</h3><span>${esc(u)}</span></div>
           <div class="note">${CATS.filter((c) => cats[c[0]]).map((c) => `<div class="cbar"><span>${c[1]} ${c[2]}</span><b class="num">${fmtMoney(cats[c[0]], u)}</b><i><em style="width:${Math.round((cats[c[0]] / max) * 100)}%"></em></i></div>`).join("") || `<p class="empty">ยังไม่มี</p>`}</div>
           <div class="head"><h3>รายการที่${esc(m.name)}เกี่ยวข้อง</h3><span>${items.length} รายการ</span></div>
-          <div class="note">${items.map((e) => { const sh = sharesOf(e)[m.id] || 0; return `<div class="row" data-act="exp" data-id="${esc(e.id)}" style="cursor:pointer"><span style="min-width:0">${catOf(e.cat)[1]} ${esc(e.title || catOf(e.cat)[2])}<br><span class="sub">${e.date ? fmtDate(e.date) + " · " : ""}${e.paidBy === m.id ? "จ่ายเอง " + fmtMoney(+e.amount, e.cur) : "คนอื่นจ่าย"}</span></span><span class="num">${sh ? fmtMoney(sh, e.cur) : "–"}</span></div>`; }).join("") || `<p class="empty">ยังไม่มี</p>`}</div>`;
+          <div class="note">${items.map((e) => { const sh = sharesOf(e)[m.id] || 0; return `<div class="row" data-act="exp" data-id="${esc(e.id)}" style="cursor:pointer"><span style="min-width:0">${catOf(e.cat)[1]} ${esc(e.title || catOf(e.cat)[2])}<br><span class="sub">${e.date ? fmtDate(e.date) + " · " : ""}${paidOf(e)[m.id] ? "จ่ายเอง " + fmtMoney(paidOf(e)[m.id], e.cur) : `${esc(payerNames(e))} จ่าย`}</span></span><span class="num">${sh ? fmtMoney(sh, e.cur) : "–"}</span></div>`; }).join("") || `<p class="empty">ยังไม่มี</p>`}</div>`;
       }).join("") || `<p class="empty" style="margin-top:12px">ยังไม่มีค่าใช้จ่าย</p>`;
     }
     return `<div class="pcards">${cards}</div>
@@ -928,34 +957,48 @@
       }
       const today = days().find((d) => d.date === nowIn(meta().tz || "Asia/Shanghai").date);
       const slot = sh.slotId ? st().get("slot", sh.slotId) : null;
-      const d = S.draft || (S.draft = old ? JSON.parse(JSON.stringify(old)) : {
-        title: sh.title || "", amount: "", cur: tripCur(), cat: sh.cat || "food", paidBy: S.me || ms[0].id,
-        split: "equal", among: ms.map((m) => m.id), shares: {}, date: slot ? st().get("day", slot.dayId)?.date || "" : today ? today.date : "", slotId: sh.slotId || "",
+      const d = S.draft || (S.draft = old ? draftFrom(old) : {
+        title: sh.title || "", amount: "", cur: tripCur(), cat: sh.cat || "food", payers: [S.me && member(S.me) ? S.me : ms[0].id], multiPay: false, payMode: "equal", payAmt: {},
+        split: "equal", among: ms.map((m) => m.id), shares: {}, groupBy: "heads", groups: null, date: slot ? st().get("day", slot.dayId)?.date || "" : today ? today.date : "", slotId: sh.slotId || "",
       });
-      const amt = parseFloat(String(d.amount).replace(/,/g, "")) || 0;
       const dayId = days().find((x) => x.date === d.date)?.id || "";
       const daySlots = dayId ? slotsOf(dayId) : [];
-      const cnt = (d.among || []).filter((id) => member(id)).length;
-      const customSum = Object.values(d.shares || {}).reduce((s, v) => s + (parseFloat(v) || 0), 0);
-      const left = Math.round((amt - customSum) * 100) / 100;
-      const conv = rate() && d.cur !== HOME && amt ? `≈ ${fmtMoney(amt * rate(), HOME)}` : "";
+      const T = expTexts(d);
+      const info = (id) => `<p class="conv ${T[id]?.[1] || ""}" id="${id}">${esc(T[id]?.[0] || "")}</p>`;
+      const pick = (name, ids, type = "checkbox") => ms.map((m) => `<label class="${ids.includes(m.id) ? "on" : ""}"><input type="${type}" name="${name}" value="${esc(m.id)}" ${ids.includes(m.id) ? "checked" : ""}> ${esc(m.name)}</label>`).join("");
+      const payers = (d.payers || []).filter((id) => member(id));
+      const payBlock = !d.multiPay
+        ? `<div class="payers">${ms.map((m) => `<label class="${payers[0] === m.id ? "on" : ""}"><input type="radio" name="paidBy" value="${esc(m.id)}" ${payers[0] === m.id ? "checked" : ""}>${avatar(m, "sm")} ${esc(m.name)}</label>`).join("")}</div>`
+        : `<div class="payers">${ms.map((m) => `<label class="${payers.includes(m.id) ? "on" : ""}"><input type="checkbox" name="payers" value="${esc(m.id)}" ${payers.includes(m.id) ? "checked" : ""}>${avatar(m, "sm")} ${esc(m.name)}</label>`).join("")}</div>
+          <div class="seg wide sm">${[["equal", "ออกเท่า ๆ กัน"], ["custom", "ใส่ยอดที่แต่ละคนออก"]].map(([v, l]) => `<button type="button" class="${d.payMode === v ? "on" : ""}" data-act="expPayMode" data-v="${v}">${l}</button>`).join("")}</div>
+          ${d.payMode === "custom" ? `<div class="custom">${ms.filter((m) => payers.includes(m.id)).map((m) => `<label>${avatar(m, "sm")} <span>${esc(m.name)}</span><input class="inp num" inputmode="decimal" name="pay_${esc(m.id)}" value="${esc((d.payAmt || {})[m.id] ?? "")}" placeholder="0" data-p="${esc(m.id)}"></label>`).join("")}</div>` : ""}
+          ${info("payInfo")}`;
+      const gs = d.groups || [];
+      const groupBlock = `<div class="gmode"><span>แบ่งตาม</span><div class="seg sm">${[["heads", "จำนวนคน"], ["amount", "ยอดเงิน"]].map(([v, l]) => `<button type="button" class="${(d.groupBy || "heads") === v ? "on" : ""}" data-act="expGrpBy" data-v="${v}">${l}</button>`).join("")}</div></div>
+        ${gs.map((g, i) => `<div class="grp"><div class="grp-h"><b>กลุ่ม ${i + 1}</b>
+            ${d.groupBy === "amount"
+              ? `<input class="inp num" inputmode="decimal" name="ga${i}" value="${esc(g.amt ?? "")}" placeholder="ยอดของกลุ่มนี้" aria-label="ยอดของกลุ่ม ${i + 1}">`
+              : `<span class="step"><button type="button" data-act="expGrpN" data-i="${i}" data-d="-1" aria-label="ลดจำนวนคน">−</button><input class="inp num" inputmode="numeric" name="gn${i}" value="${esc(g.n ?? 1)}" aria-label="จำนวนคนในกลุ่ม ${i + 1}"><button type="button" data-act="expGrpN" data-i="${i}" data-d="1" aria-label="เพิ่มจำนวนคน">+</button><span>คน</span></span>`}
+            ${gs.length > 1 ? `<button type="button" class="tool" data-act="expGrpDel" data-i="${i}">ลบกลุ่ม</button>` : ""}</div>
+          <small>ใครออกส่วนนี้ (หารกันเท่า ๆ)</small>
+          <div class="checks">${pick("gb" + i, g.by || [])}</div>${info("gi" + i)}</div>`).join("")}
+        <button type="button" class="more" data-act="expGrpAdd">+ เพิ่มกลุ่ม</button>${info("grpInfo")}`;
       return `<h2>${old ? "แก้ไขค่าใช้จ่าย" : "จดค่าใช้จ่าย"}</h2>
         <form data-form="exp" data-id="${esc(sh.id || "")}" autocomplete="off">
           <div class="amtbox"><button type="button" class="curbtn" data-act="expCur">${curSym(d.cur).trim()}</button>
-            <input class="amt num" name="amount" inputmode="decimal" value="${esc(d.amount)}" placeholder="0" aria-label="จำนวนเงิน" data-draft="amount"></div>
-          <p class="conv">${conv || `${d.cur} · แตะ ${esc(curSym(d.cur).trim())} เพื่อสลับเป็น${d.cur === HOME ? "หยวน" : "บาท"}`}</p>
+            <input class="amt num" name="amount" inputmode="decimal" value="${esc(d.amount)}" placeholder="0" aria-label="จำนวนเงิน"></div>
+          ${info("convAmt")}
           <label class="f">ค่าอะไร</label>
-          <div class="checks">${CATS.map((c) => `<label class="${d.cat === c[0] ? "on" : ""}"><input type="radio" name="cat" value="${c[0]}" ${d.cat === c[0] ? "checked" : ""} data-draft="cat"> ${c[1]} ${c[2]}</label>`).join("")}</div>
-          <input class="inp" name="title" maxlength="100" value="${esc(d.title)}" placeholder="รายละเอียด (ไม่ใส่ก็ได้) เช่น Didi ไปดิสนีย์" style="margin-top:8px" data-draft="title">
-          <label class="f">ใครจ่าย</label>
-          <div class="payers">${ms.map((m) => `<label class="${d.paidBy === m.id ? "on" : ""}"><input type="radio" name="paidBy" value="${esc(m.id)}" ${d.paidBy === m.id ? "checked" : ""} data-draft="paidBy">${avatar(m, "sm")} ${esc(m.name)}</label>`).join("")}</div>
+          <div class="checks">${CATS.map((c) => `<label class="${d.cat === c[0] ? "on" : ""}"><input type="radio" name="cat" value="${c[0]}" ${d.cat === c[0] ? "checked" : ""}> ${c[1]} ${c[2]}</label>`).join("")}</div>
+          <input class="inp" name="title" maxlength="100" value="${esc(d.title)}" placeholder="รายละเอียด (ไม่ใส่ก็ได้) เช่น Didi ไปดิสนีย์" style="margin-top:8px">
+          <div class="frow"><label class="f">ใครจ่าย</label><button type="button" class="linkbtn" data-act="expMulti">${d.multiPay ? "จ่ายคนเดียว" : "+ หลายคนช่วยกันจ่าย"}</button></div>
+          ${payBlock}
           <label class="f">หารยังไง</label>
-          <div class="seg wide">${[["equal", "หารเท่ากัน"], ["custom", "ใส่ยอดเอง"], ["none", "ของส่วนตัว"]].map(([v, l]) => `<button type="button" class="${d.split === v ? "on" : ""}" data-act="expSplit" data-v="${v}">${l}</button>`).join("")}</div>
-          ${d.split === "equal" ? `<div class="checks" style="margin-top:8px">${ms.map((m) => `<label class="${(d.among || []).includes(m.id) ? "on" : ""}"><input type="checkbox" name="among" value="${esc(m.id)}" ${(d.among || []).includes(m.id) ? "checked" : ""} data-draft="among"> ${esc(m.name)}</label>`).join("")}</div>
-            <p class="conv">${cnt ? `${cnt} คน · คนละ ${fmtMoney(amt / cnt, d.cur)}` : "เลือกคนที่หารอย่างน้อย 1 คน"}</p>`
-          : d.split === "custom" ? `<div class="custom">${ms.map((m) => `<label>${avatar(m, "sm")} <span>${esc(m.name)}</span><input class="inp num" inputmode="decimal" name="share_${esc(m.id)}" value="${esc((d.shares || {})[m.id] ?? "")}" placeholder="0" data-draft="share" data-m="${esc(m.id)}"></label>`).join("")}</div>
-            <p class="conv ${Math.abs(left) < 0.01 ? "pos" : "neg"}">${Math.abs(left) < 0.01 ? "ยอดครบพอดี" : left > 0 ? `เหลืออีก ${fmtMoney(left, d.cur)} ที่ยังไม่ได้แบ่ง` : `เกินมา ${fmtMoney(-left, d.cur)}`}</p>`
-          : `<p class="conv">นับเป็นค่าใช้จ่ายของ${esc(memberName(d.paidBy))}คนเดียว ไม่ต้องเคลียร์กับใคร แต่จะรวมในสรุปรายคน</p>`}
+          <div class="seg wide split4">${[["equal", "หารเท่ากัน"], ["group", "แบ่งเป็นกลุ่ม"], ["custom", "ใส่ยอดเอง"], ["none", "ของส่วนตัว"]].map(([v, l]) => `<button type="button" class="${d.split === v ? "on" : ""}" data-act="expSplit" data-v="${v}">${l}</button>`).join("")}</div>
+          ${d.split === "equal" ? `<div class="checks" style="margin-top:8px">${pick("among", d.among || [])}</div>${info("splitInfo")}`
+          : d.split === "custom" ? `<div class="custom">${ms.map((m) => `<label>${avatar(m, "sm")} <span>${esc(m.name)}</span><input class="inp num" inputmode="decimal" name="share_${esc(m.id)}" value="${esc((d.shares || {})[m.id] ?? "")}" placeholder="0" data-m="${esc(m.id)}"></label>`).join("")}</div>${info("splitInfo")}`
+          : d.split === "group" ? groupBlock
+          : info("splitInfo")}
           <div class="two"><div><label class="f">วัน</label><select class="inp" name="dayId" data-draft="day">${dayOptions(dayId, true)}</select></div>
           <div><label class="f">ผูกกับแผน (ไม่บังคับ)</label><select class="inp" name="slotId" data-draft="slotId">${opt("", "ไม่ผูก", d.slotId)}${daySlots.map((s) => opt(s.id, `${String(s.time).split(/[–-]/)[0].replace(/^ราว\s*/, "")} ${slotLabel(s)}`, d.slotId)).join("")}</select></div></div>
           <div class="err" id="err"></div>
@@ -1055,7 +1098,16 @@
     rate: () => openSheet({ type: "rate", form: true }),
     rateClear: async () => { closeSheet(); await save("meta", "trip", { rate: 0 }); toast("เลิกใช้เรตแล้ว ยอดจะแยกตามสกุลเงิน"); },
     expCur: () => { const f = $("form[data-form=exp]", sheetRoot); readDraft(f); S.draft.cur = S.draft.cur === HOME ? tripCur() : HOME; renderSheet(); },
-    expSplit: (d) => { const f = $("form[data-form=exp]", sheetRoot); readDraft(f); S.draft.split = d.v; renderSheet(); },
+    expSplit: (d) => editDraft((x) => {
+      x.split = d.v;
+      if (d.v === "group" && !(x.groups || []).length) x.groups = [{ n: Math.max(1, st().all("member").length), amt: "", by: [] }];
+    }),
+    expMulti: () => editDraft((x) => { x.multiPay = !x.multiPay; if (!x.multiPay) x.payers = (x.payers || []).slice(0, 1); }),
+    expPayMode: (d) => editDraft((x) => { x.payMode = d.v; }),
+    expGrpBy: (d) => editDraft((x) => { x.groupBy = d.v; }),
+    expGrpAdd: () => editDraft((x) => { (x.groups = x.groups || []).push({ n: 1, amt: "", by: [] }); }),
+    expGrpDel: (d) => editDraft((x) => { x.groups.splice(+d.i, 1); }),
+    expGrpN: (d) => editDraft((x) => { const g = x.groups[+d.i]; if (g) g.n = Math.max(1, Math.round(num(g.n)) + +d.d); }),
     settleDone: async (d) => {
       const amt = Math.round(parseFloat(d.amt) * 100) / 100;
       await save("exp", "x" + uid(), { kind: "transfer", from: d.from, to: d.to, amount: amt, cur: d.u, date: nowIn(meta().tz || "Asia/Shanghai").date, by: S.me || "", ord: Date.now() });
@@ -1093,12 +1145,126 @@
     d.amount = fd.get("amount") ?? d.amount;
     d.title = fd.get("title") ?? d.title;
     d.cat = fd.get("cat") || d.cat;
-    d.paidBy = fd.get("paidBy") || d.paidBy;
+    if (f.querySelector("[name=paidBy]")) { const v = fd.get("paidBy"); if (v) d.payers = [v]; }
+    if (f.querySelector("[name=payers]")) d.payers = fd.getAll("payers");
+    if (d.multiPay && d.payMode === "custom" && f.querySelector("[data-p]")) { d.payAmt = {}; f.querySelectorAll("[data-p]").forEach((i) => { if (i.value !== "") d.payAmt[i.dataset.p] = i.value; }); }
     if (d.split === "equal" && f.querySelector("[name=among]")) d.among = fd.getAll("among");
     if (d.split === "custom") { d.shares = {}; f.querySelectorAll("[data-m]").forEach((i) => { if (i.value !== "") d.shares[i.dataset.m] = i.value; }); }
+    if (d.split === "group" && Array.isArray(d.groups)) {
+      d.groups = d.groups.map((g, i) => ({
+        n: f.querySelector(`[name=gn${i}]`) ? fd.get(`gn${i}`) : g.n,
+        amt: f.querySelector(`[name=ga${i}]`) ? fd.get(`ga${i}`) : g.amt,
+        by: f.querySelector(`[name=gb${i}]`) ? fd.getAll(`gb${i}`) : g.by || [],
+      }));
+    }
     const day = st().get("day", fd.get("dayId"));
     const nd = day ? day.date : "";
     if (nd !== d.date) { d.date = nd; d.slotId = ""; } else d.slotId = fd.get("slotId") || "";
+  }
+
+  function editDraft(fn) {
+    const f = $("form[data-form=exp]", sheetRoot);
+    readDraft(f);
+    if (S.draft) fn(S.draft);
+    renderSheet();
+  }
+
+  // รายการที่บันทึกแล้ว → ค่าในฟอร์ม
+  function draftFrom(old) {
+    const d = JSON.parse(JSON.stringify(old));
+    const p = paidOf(old), ids = Object.keys(p);
+    d.payers = ids.length ? ids : [old.paidBy];
+    d.multiPay = ids.length > 1;
+    const vals = Object.values(p);
+    d.payMode = vals.every((v) => Math.abs(v - vals[0]) < 0.01) ? "equal" : "custom";
+    d.payAmt = d.payMode === "custom" ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, String(r2(v))])) : {};
+    d.groupBy = old.groupBy || "heads";
+    d.groups = Array.isArray(old.groups) ? old.groups.map((g) => ({ n: g.n ?? 1, amt: g.amt ? String(g.amt) : "", by: [...(g.by || [])] })) : null;
+    return d;
+  }
+
+  // ค่าในฟอร์ม → รายการที่จะบันทึก พร้อมข้อความเตือนถ้ายังกรอกไม่ครบ
+  function buildExp(d) {
+    const amount = r2(num(d.amount));
+    const data = { kind: "expense", title: String(d.title || "").trim(), amount, cur: d.cur, cat: d.cat || "other", paidBy: "", paid: {},
+      split: d.split || "equal", among: [], shares: {}, date: d.date || "", slotId: d.slotId || "", by: S.me || "" };
+    const bad = (msg) => ({ data, err: msg });
+    if (!(amount > 0)) return bad("ใส่จำนวนเงินมากกว่า 0");
+    const ps = (d.multiPay ? d.payers || [] : (d.payers || []).slice(0, 1)).filter((id) => member(id));
+    if (!ps.length) return bad("เลือกว่าใครจ่าย");
+    data.paidBy = ps[0];
+    if (ps.length > 1) {
+      if (d.payMode === "custom") {
+        ps.forEach((id) => { const x = r2(num((d.payAmt || {})[id])); if (x > 0) data.paid[id] = x; });
+        const sum = Object.values(data.paid).reduce((s, v) => s + v, 0);
+        if (Math.abs(sum - amount) >= 0.01) return bad(sum < amount ? `ยอดที่จ่ายยังไม่ครบ ขาดอีก ${fmtMoney(amount - sum, d.cur)}` : `ยอดที่จ่ายเกินมา ${fmtMoney(sum - amount, d.cur)}`);
+        data.paidBy = Object.keys(data.paid)[0];
+      } else ps.forEach((id) => { data.paid[id] = amount / ps.length; });
+    }
+    if (data.split === "equal") {
+      data.among = (d.among || []).filter((id) => member(id));
+      if (!data.among.length) return bad("เลือกคนที่หารอย่างน้อย 1 คน");
+    } else if (data.split === "custom") {
+      Object.entries(d.shares || {}).forEach(([id, v]) => { const x = r2(num(v)); if (member(id) && x > 0) data.shares[id] = x; });
+      const sum = Object.values(data.shares).reduce((s, v) => s + v, 0);
+      if (Math.abs(sum - amount) >= 0.01) return bad(sum < amount ? `ยังแบ่งไม่ครบ เหลืออีก ${fmtMoney(amount - sum, d.cur)}` : `แบ่งเกินมา ${fmtMoney(sum - amount, d.cur)}`);
+      data.among = Object.keys(data.shares);
+    } else if (data.split === "group") {
+      data.groupBy = d.groupBy === "amount" ? "amount" : "heads";
+      data.groups = (d.groups || []).map((g) => ({ n: Math.max(0, Math.round(num(g.n))), amt: r2(num(g.amt)), by: (g.by || []).filter((id) => member(id)) }));
+      if (!data.groups.length) return bad("เพิ่มอย่างน้อย 1 กลุ่ม");
+      for (let i = 0; i < data.groups.length; i++) {
+        const g = data.groups[i];
+        if (data.groupBy === "heads" && g.n < 1) return bad(`กลุ่ม ${i + 1}: ใส่จำนวนคนอย่างน้อย 1`);
+        if (data.groupBy === "amount" && !(g.amt > 0)) return bad(`กลุ่ม ${i + 1}: ใส่ยอดของกลุ่ม`);
+        if (!g.by.length) return bad(`กลุ่ม ${i + 1}: เลือกคนที่ออกส่วนนี้`);
+      }
+      if (data.groupBy === "amount") {
+        const sum = data.groups.reduce((s, g) => s + g.amt, 0);
+        if (Math.abs(sum - amount) >= 0.01) return bad(sum < amount ? `ยอดของทุกกลุ่มรวมกันยังขาดอีก ${fmtMoney(amount - sum, d.cur)}` : `ยอดของทุกกลุ่มรวมกันเกินมา ${fmtMoney(sum - amount, d.cur)}`);
+      }
+      data.among = Object.keys(sharesOf(data));
+    } else data.among = ps;
+    return { data, err: "" };
+  }
+
+  // ข้อความสรุปใต้แต่ละส่วนของฟอร์ม: [ข้อความ, class]
+  function expTexts(d) {
+    const amt = num(d.amount), c = d.cur, T = {};
+    const left = (x, okMsg, lessMsg, moreMsg) => (Math.abs(x) < 0.01 ? [okMsg, "pos"] : x > 0 ? [lessMsg(fmtMoney(x, c)), "neg"] : [moreMsg(fmtMoney(-x, c)), "neg"]);
+    T.convAmt = [rate() && c !== HOME && amt ? `≈ ${fmtMoney(amt * rate(), HOME)}` : `${c} · แตะ ${curSym(c).trim()} เพื่อสลับเป็น${c === HOME ? "หยวน" : "บาท"}`, ""];
+    const ps = (d.payers || []).filter((id) => member(id));
+    if (d.multiPay) {
+      if (d.payMode === "custom") T.payInfo = left(r2(amt - ps.reduce((s, id) => s + num((d.payAmt || {})[id]), 0)), "ยอดที่จ่ายครบพอดี", (x) => `ยอดที่จ่ายยังขาดอีก ${x}`, (x) => `ยอดที่จ่ายเกินมา ${x}`);
+      else T.payInfo = ps.length ? [`${ps.length} คน · ออกคนละ ${fmtMoney(amt / ps.length, c)}`, ""] : ["เลือกคนจ่ายอย่างน้อย 1 คน", "neg"];
+    }
+    if (d.split === "equal") { const n = (d.among || []).filter((id) => member(id)).length; T.splitInfo = n ? [`${n} คน · คนละ ${fmtMoney(amt / n, c)}`, ""] : ["เลือกคนที่หารอย่างน้อย 1 คน", "neg"]; }
+    if (d.split === "custom") T.splitInfo = left(r2(amt - Object.values(d.shares || {}).reduce((s, v) => s + num(v), 0)), "ยอดครบพอดี", (x) => `เหลืออีก ${x} ที่ยังไม่ได้แบ่ง`, (x) => `เกินมา ${x}`);
+    if (d.split === "none") T.splitInfo = [ps.length > 1 && d.multiPay ? "ใครออกเท่าไรก็นับเป็นของคนนั้น ไม่ต้องเคลียร์กับใคร" : `นับเป็นค่าใช้จ่ายของ${ps[0] ? memberName(ps[0]) : ""}คนเดียว ไม่ต้องเคลียร์กับใคร แต่จะรวมในสรุปรายคน`, ""];
+    if (d.split === "group") {
+      const gs = d.groups || [], byAmt = d.groupBy === "amount";
+      const heads = gs.reduce((s, g) => s + Math.max(0, Math.round(num(g.n))), 0);
+      gs.forEach((g, i) => {
+        const order = st().all("member").map((m) => m.id);
+        const by = (g.by || []).filter((id) => member(id)).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+        const n = Math.max(0, Math.round(num(g.n)));
+        const cost = byAmt ? num(g.amt) : heads ? (amt * n) / heads : 0;
+        const head = byAmt ? "" : `${n} คน = ${fmtMoney(cost, c)} · `;
+        T["gi" + i] = by.length ? [`${head}${by.length > 1 ? `${by.map(memberName).join(" กับ ")} ออกคนละ ${fmtMoney(cost / by.length, c)}` : `${memberName(by[0])} ออก ${fmtMoney(cost, c)}`}`, ""] : [`${head}ยังไม่ได้เลือกคนออก`, "neg"];
+      });
+      if (byAmt && gs.length) {
+        const rest = r2(amt - gs.reduce((s, g) => s + num(g.amt), 0));
+        if (Math.abs(rest) >= 0.01) { T.grpInfo = left(rest, "", (x) => `ยอดของทุกกลุ่มรวมกันยังขาดอีก ${x}`, (x) => `ยอดของทุกกลุ่มรวมกันเกินมา ${x}`); return T; }
+      }
+      const sh = sharesOf({ split: "group", groupBy: d.groupBy, amount: amt, groups: gs.map((g) => ({ n: Math.max(0, Math.round(num(g.n))), amt: num(g.amt), by: g.by })) });
+      const parts = st().all("member").filter((m) => sh[m.id]).map((m) => `${m.name} ${fmtMoney(sh[m.id], c)}`);
+      T.grpInfo = parts.length ? [`รวมแล้ว: ${parts.join(" · ")}`, "pos"] : ["", ""];
+    }
+    return T;
+  }
+  function refreshExpTexts(f) {
+    const T = expTexts(S.draft);
+    Object.entries(T).forEach(([id, [txt, cls]]) => { const el = f.querySelector("#" + id); if (el) { el.textContent = txt; el.className = "conv " + (cls || ""); } });
   }
 
   // ---------- รูปแผนที่รายวัน ----------
@@ -1240,20 +1406,8 @@
     async exp(fd, f) {
       const d = S.draft || {};
       readDraft(f);
-      const amount = parseFloat(String(d.amount || "").replace(/,/g, ""));
-      if (!isFinite(amount) || amount <= 0) return err("ใส่จำนวนเงินมากกว่า 0");
-      if (!member(d.paidBy)) return err("เลือกว่าใครจ่าย");
-      const data = { kind: "expense", title: String(d.title || "").trim(), amount: Math.round(amount * 100) / 100, cur: d.cur, cat: d.cat || "other",
-        paidBy: d.paidBy, split: d.split || "equal", among: [], shares: {}, date: d.date || "", slotId: d.slotId || "", by: S.me || "" };
-      if (data.split === "equal") {
-        data.among = (d.among || []).filter((id) => member(id));
-        if (!data.among.length) return err("เลือกคนที่หารอย่างน้อย 1 คน");
-      } else if (data.split === "custom") {
-        Object.entries(d.shares || {}).forEach(([id, v]) => { const x = parseFloat(v); if (member(id) && x > 0) data.shares[id] = Math.round(x * 100) / 100; });
-        const sum = Object.values(data.shares).reduce((s, v) => s + v, 0);
-        if (Math.abs(sum - data.amount) >= 0.01) return err(sum < data.amount ? `ยังแบ่งไม่ครบ เหลืออีก ${fmtMoney(data.amount - sum, data.cur)}` : `แบ่งเกินมา ${fmtMoney(sum - data.amount, data.cur)}`);
-        data.among = Object.keys(data.shares);
-      } else data.among = [data.paidBy];
+      const { data, err: msg } = buildExp(d);
+      if (msg) return err(msg);
       const id = f.dataset.id || "e" + uid();
       if (!f.dataset.id) data.ord = Date.now();
       S.draft = null;
@@ -1323,22 +1477,16 @@
   document.addEventListener("change", (e) => {
     const f = e.target.closest && e.target.closest("form[data-form=exp]");
     if (!f || !S.draft) return;
-    if (["cat", "paidBy", "among", "dayId", "slotId"].includes(e.target.name)) { readDraft(f); renderSheet(); }
+    const n = e.target.name || "";
+    if (["cat", "paidBy", "payers", "among", "dayId", "slotId"].includes(n) || /^gb\d+$/.test(n)) { readDraft(f); renderSheet(); }
   });
   document.addEventListener("input", (e) => {
     const f = e.target.closest && e.target.closest("form[data-form=exp]");
-    if (!f || !S.draft || !["amount"].includes(e.target.name) && !e.target.dataset.m) return;
+    const n = e.target.name || "";
+    if (!f || !S.draft || !(n === "amount" || e.target.dataset.m || e.target.dataset.p || /^g[na]\d+$/.test(n))) return;
     readDraft(f);
-    const conv = f.querySelectorAll(".conv");
-    const d = S.draft, amt = parseFloat(String(d.amount).replace(/,/g, "")) || 0;
-    if (conv[0]) conv[0].textContent = rate() && d.cur !== HOME && amt ? `≈ ${fmtMoney(amt * rate(), HOME)}` : `${d.cur} · แตะ ${curSym(d.cur).trim()} เพื่อสลับเป็น${d.cur === HOME ? "หยวน" : "บาท"}`;
-    const last = conv[conv.length - 1];
-    if (d.split === "equal" && last) { const n = (d.among || []).filter((id) => member(id)).length; last.textContent = n ? `${n} คน · คนละ ${fmtMoney(amt / n, d.cur)}` : "เลือกคนที่หารอย่างน้อย 1 คน"; }
-    if (d.split === "custom" && last) {
-      const left = Math.round((amt - Object.values(d.shares || {}).reduce((s, v) => s + (parseFloat(v) || 0), 0)) * 100) / 100;
-      last.className = "conv " + (Math.abs(left) < 0.01 ? "pos" : "neg");
-      last.textContent = Math.abs(left) < 0.01 ? "ยอดครบพอดี" : left > 0 ? `เหลืออีก ${fmtMoney(left, d.cur)} ที่ยังไม่ได้แบ่ง` : `เกินมา ${fmtMoney(-left, d.cur)}`;
-    }
+    refreshExpTexts(f);
+    const er = f.querySelector("#err"); if (er) er.textContent = "";
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { document.querySelector(".taxifull")?.remove(); if (S.sheet) closeSheet(); else if (S.sel) { S.sel = null; render(); } } });
   window.addEventListener("hashchange", () => location.reload());

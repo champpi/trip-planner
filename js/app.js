@@ -105,8 +105,9 @@
   // สลับช่วงเวลาของสองการ์ดในแผน: การ์ดย้ายไปอยู่เวลาของอีกใบ (เวลาเริ่ม เวลาจบ และลำดับ)
   const stopById = (id) => document.querySelector(`.stops .stop[data-id="${CSS.escape(id)}"]`);
   const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // การ์ดเลื่อนจากตำแหน่งเดิมไปที่ใหม่ แล้วเรืองเบา ๆ หนึ่งครั้งให้รู้ว่าใบไหนเปลี่ยน
-  function flipStops(first, lifted) {
+  const hhmm = (t) => String(t).replace(/^ราว\s*/, "").split(/[–-]/)[0].trim();
+  // การ์ดเลื่อนจากตำแหน่งเดิมไปที่ใหม่ ใบที่ถูกย้ายเรืองเบา ๆ หนึ่งครั้ง
+  function flipStops(first, moved, lifted) {
     if (calm()) return;
     Object.entries(first).forEach(([id, r]) => {
       const el = stopById(id);
@@ -118,26 +119,37 @@
       const anim = el.animate([
         { transform: `translateY(${dy}px) scale(${up ? 1.03 : 1})`, boxShadow: up ? "0 12px 28px rgba(36,26,19,.22)" : "0 0 0 rgba(36,26,19,0)" },
         { transform: "translateY(0) scale(1)", boxShadow: "0 0 0 rgba(36,26,19,0)" },
-      ], { duration: up ? 300 : 340, easing: "cubic-bezier(.2,.8,.25,1)" });
+      ], { duration: up ? 300 : 320, easing: "cubic-bezier(.2,.8,.25,1)" });
       anim.onfinish = anim.oncancel = () => el.classList.remove("settling", "on-top");
-      const bg = getComputedStyle(el).backgroundColor;
-      const soft = getComputedStyle(document.documentElement).getPropertyValue("--red-soft").trim() || "#F3D8CC";
-      el.animate([{ backgroundColor: bg }, { backgroundColor: soft, offset: 0.3 }, { backgroundColor: bg }], { duration: 900, delay: 180, easing: "ease-out" });
+      if (id === moved) {
+        const bg = getComputedStyle(el).backgroundColor;
+        const soft = getComputedStyle(document.documentElement).getPropertyValue("--red-soft").trim() || "#F3D8CC";
+        el.animate([{ backgroundColor: bg }, { backgroundColor: soft, offset: 0.3 }, { backgroundColor: bg }], { duration: 900, delay: 180, easing: "ease-out" });
+      }
     });
   }
-  async function swapSlots(aId, bId, quiet, first, lifted) {
-    const a = st().get("slot", aId), b = st().get("slot", bId);
-    if (!a || !b || a.id === b.id) return;
-    const ta = { time: a.time, end: a.end ?? "", ord: a.ord ?? 0 }, tb = { time: b.time, end: b.end ?? "", ord: b.ord ?? 0 };
-    const from = first || { [a.id]: stopById(a.id)?.getBoundingClientRect(), [b.id]: stopById(b.id)?.getBoundingClientRect() };
+  const rectsOf = (ids) => Object.fromEntries(ids.map((id) => [id, stopById(id)?.getBoundingClientRect()]));
+  // ย้ายการ์ดไปช่องที่ to ของวันนั้น: เวลาอยู่กับช่องเหมือนตารางเวลา การ์ดที่อยู่ระหว่างทางเลื่อนไปหนึ่งช่อง
+  async function moveSlot(id, to, first, lifted) {
+    const s = st().get("slot", id);
+    if (!s) return;
+    const list = slotsOf(s.dayId), from = list.findIndex((x) => x.id === id);
+    to = Math.max(0, Math.min(list.length - 1, to));
+    if (from < 0 || from === to) return;
+    const blocks = list.map((x) => ({ time: x.time, end: x.end ?? "", ord: x.ord ?? 0 }));
+    const order = list.filter((x) => x.id !== id); order.splice(to, 0, s);
+    const lo = Math.min(from, to), hi = Math.max(from, to);
+    const changed = order.slice(lo, hi + 1);
+    const before = changed.map((x) => ({ kind: "slot", id: x.id, data: { ...x } }));
+    const rows = changed.map((x, k) => ({ kind: "slot", id: x.id, data: { ...x, ...blocks[lo + k] } }));
+    await applySlots(rows, first || rectsOf(changed.map((x) => x.id)), id, lifted);
+    toastAction(`ย้าย "${s.short || showTitle(s)}" ไป ${hhmm(blocks[to].time)} แล้ว`, "เลิกทำ", () => applySlots(before, rectsOf(before.map((r) => r.id)), id));
+  }
+  async function applySlots(rows, first, moved, lifted) {
     // bulk วาดหน้าจอใหม่ทันทีก่อนส่งข้อมูลออกไป เลยเล่นแอนิเมชันต่อได้เลย
-    const saving = st().bulk([{ kind: "slot", id: a.id, data: { ...a, ...tb } }, { kind: "slot", id: b.id, data: { ...b, ...ta } }]);
-    flipStops(from, lifted);
-    try { await saving; } catch (e) { console.error(e); toast("สลับไม่สำเร็จ ลองใหม่อีกครั้ง"); return; }
-    if (quiet) return;
-    const hhmm = (t) => String(t).replace(/^ราว\s*/, "").split(/[–-]/)[0].trim();
-    const name = (s) => s.short || showTitle(s);
-    toastAction(`ย้าย "${name(a)}" ไป ${hhmm(tb.time)} แล้ว`, "เลิกทำ", () => swapSlots(aId, bId, true));
+    const saving = st().bulk(rows);
+    flipStops(first, moved, lifted);
+    try { await saving; } catch (e) { console.error(e); toast("ย้ายไม่สำเร็จ ลองใหม่อีกครั้ง"); }
   }
   async function remove(kind, id) {
     try { await st().del(kind, id); } catch (e) { console.error(e); toast("ลบไม่สำเร็จ ลองใหม่อีกครั้ง"); }
@@ -935,9 +947,9 @@
         ${miniMap(day, s)}
         ${placeBlock(p)}
         ${pick}
-        ${slotsOf(s.dayId).length > 1 ? `<label class="f" for="swap-${esc(s.id)}">สลับเวลากับช่วงอื่น</label>
-        <select class="inp" id="swap-${esc(s.id)}" data-swap="${esc(s.id)}"><option value="">เลือกช่วงที่จะสลับด้วย</option>${slotsOf(s.dayId).filter((x) => x.id !== s.id).map((x) => `<option value="${esc(x.id)}">${esc(String(x.time).replace(/^ราว\s*/, "").split(/[–-]/)[0].trim())} · ${esc(x.short || showTitle(x))}</option>`).join("")}</select>
-        <p class="hint">หรือกดค้างที่การ์ดในหน้าแผนแล้วลากไปวางบนการ์ดอื่น</p>` : ""}
+        ${slotsOf(s.dayId).length > 1 ? `<label class="f" for="move-${esc(s.id)}">ย้ายไปช่วงเวลาอื่น</label>
+        <select class="inp" id="move-${esc(s.id)}" data-move="${esc(s.id)}">${slotsOf(s.dayId).map((x, i) => `<option value="${i}" ${x.id === s.id ? "selected" : ""}>${esc(hhmm(x.time))} · ${x.id === s.id ? "ช่วงนี้ (อยู่ตรงนี้)" : esc(x.short || showTitle(x))}</option>`).join("")}</select>
+        <p class="hint">การ์ดที่อยู่ระหว่างทางเลื่อนไปหนึ่งช่องให้เอง เวลายังเรียงเหมือนเดิม · หรือกดค้างที่การ์ดในหน้าแผนแล้วลาก</p>` : ""}
         <div class="btns" style="margin-top:18px"><button class="btn" data-act="expFromSlot" data-id="${esc(s.id)}">💸 จดค่าใช้จ่าย</button><button class="btn" data-act="editSlot" data-id="${esc(s.id)}">แก้ไข</button>${delBtn("slot:" + s.id)}</div>`,
       };
     },
@@ -1586,39 +1598,45 @@
     refreshExpTexts(f);
     const er = f.querySelector("#err"); if (er) er.textContent = "";
   });
-  // สลับเวลาในแผนจากหน้าแผน: กดค้างที่การ์ดแล้วลากไปวางบนการ์ดอื่น
+  // จัดลำดับในแผน: กดค้างที่การ์ดแล้วลากขึ้นลง การ์ดที่ลากผ่านเลื่อนหลบไปทีละช่อง
   document.addEventListener("change", (e) => {
-    const sel = e.target.closest && e.target.closest("select[data-swap]");
-    if (!sel || !sel.value) return;
-    const a = sel.dataset.swap, b = sel.value;
+    const sel = e.target.closest && e.target.closest("select[data-move]");
+    if (!sel) return;
+    const id = sel.dataset.move, to = +sel.value;
     closeSheet();
-    swapSlots(a, b);
+    moveSlot(id, to);
   });
   (() => {
     const HOLD = 380, SLOP = 8;
     let p = null, suppress = false;
     const timeOf = (el) => el.querySelector(".st");
-    const clearTarget = () => {
+    // วาดตัวอย่างตามช่องที่จะวาง: การ์ดระหว่างทางเลื่อนหนึ่งช่อง และทุกใบแสดงเวลาของช่องใหม่
+    const preview = (to) => {
       const d = S.drag;
-      if (!d || !d.target) return;
-      const t = d.target.el;
-      t.classList.remove("droptarget");
-      t.style.translate = "";               // ใบที่เคยจะสลับด้วย เลื่อนกลับที่เดิม
-      timeOf(t).textContent = t.dataset.t0;
-      timeOf(d.el).textContent = d.el.dataset.t0;
-      d.el.querySelector(".swapline")?.remove();
-      d.el.classList.remove("over");
-      d.target = null;
+      if (to === d.to) return;
+      d.to = to;
+      d.spots.forEach((sp, k) => {
+        if (k === d.from) return;
+        let dest = k;
+        if (d.from < to && k > d.from && k <= to) dest = k - 1;
+        else if (to < d.from && k >= to && k < d.from) dest = k + 1;
+        sp.el.style.translate = dest === k ? "" : `0 ${d.spots[dest].r.top - sp.r.top}px`;
+        sp.el.classList.toggle("shifted", dest !== k);
+        timeOf(sp.el).textContent = d.spots[dest].t0;
+      });
+      timeOf(d.el).textContent = d.spots[to].t0;
+      d.el.classList.toggle("moved", to !== d.from);
+      if (to !== d.from) navigator.vibrate?.(6);
     };
-    const start = (el, x, y) => {
+    const start = (el) => {
       el.classList.remove("holding");
       const list = el.closest(".stops");
-      // จำตำแหน่งเดิมของทุกการ์ดไว้หาเป้าหมาย (การ์ดเลื่อนไปมาระหว่างลาก แต่ช่องเดิมไม่ย้าย)
-      const spots = [...list.querySelectorAll(".stop")].filter((x) => x !== el).map((x) => ({ el: x, r: x.getBoundingClientRect() }));
-      el.dataset.t0 = timeOf(el).textContent;
+      // จำตำแหน่งเดิมของทุกช่อง (การ์ดเลื่อนไปมาระหว่างลาก แต่ช่องไม่ย้าย)
+      const spots = [...list.querySelectorAll(".stop")].map((x) => ({ el: x, r: x.getBoundingClientRect(), t0: timeOf(x).textContent }));
+      const from = spots.findIndex((sp) => sp.el === el);
       el.classList.add("lifted");
       document.body.classList.add("dragging");
-      S.drag = { el, id: el.dataset.id, y0: y, home: el.getBoundingClientRect(), list: list.getBoundingClientRect(), spots, target: null, pending: false };
+      S.drag = { el, id: el.dataset.id, y0: p ? p.y : 0, from, to: from, list: list.getBoundingClientRect(), spots, pending: false };
       navigator.vibrate?.(12);
     };
     const move = (x, y) => {
@@ -1626,49 +1644,45 @@
       if (!d.el.isConnected) return cancel();
       d.el.style.translate = `0 ${y - d.y0}px`;
       const inList = x > d.list.left - 40 && x < d.list.right + 40;
-      const hit = inList ? d.spots.find((s) => y >= s.r.top && y <= s.r.bottom) : null;
-      if ((hit && hit.el) === (d.target && d.target.el)) return;
-      clearTarget();
-      if (!hit) return;
-      const tgt = hit.el;
-      tgt.dataset.t0 = timeOf(tgt).textContent;
-      tgt.classList.add("droptarget");
-      tgt.style.translate = `0 ${d.home.top - hit.r.top}px`; // ใบนั้นเลื่อนเข้าไปแทนช่องที่เราหยิบออกมา
-      timeOf(d.el).textContent = tgt.dataset.t0;
-      timeOf(tgt).textContent = d.el.dataset.t0;
-      const line = document.createElement("span");
-      line.className = "ss swapline";
-      line.textContent = `สลับกับ ${tgt.querySelector(".sn")?.textContent || ""}`;
-      d.el.querySelector(".sx")?.appendChild(line);
-      d.el.classList.add("over");
-      d.target = hit;
-      navigator.vibrate?.(6);
+      let to = d.from;
+      if (inList) {
+        const last = d.spots.length - 1;
+        if (y < d.spots[0].r.top) to = 0;
+        else if (y > d.spots[last].r.bottom) to = last;
+        else { const k = d.spots.findIndex((sp) => y >= sp.r.top && y <= sp.r.bottom + 4); if (k >= 0) to = k; else to = d.to; }
+      }
+      preview(to);
+    };
+    const reset = (d) => {
+      d.spots.forEach((sp) => { sp.el.style.translate = ""; sp.el.classList.remove("shifted", "moved"); timeOf(sp.el).textContent = sp.t0; });
+      d.el.classList.remove("lifted");
+      document.body.classList.remove("dragging");
     };
     const finish = () => {
       const d = S.drag;
       if (!d) return;
       suppress = true; setTimeout(() => { suppress = false; }, 400);
-      if (d.target) {
-        const tid = d.target.el.dataset.id;
-        const first = { [d.id]: d.el.getBoundingClientRect(), [tid]: d.target.el.getBoundingClientRect() };
+      if (d.to !== d.from) {
+        const first = {};
+        const lo = Math.min(d.from, d.to), hi = Math.max(d.from, d.to);
+        for (let k = lo; k <= hi; k++) first[d.spots[k].el.dataset.id] = d.spots[k].el.getBoundingClientRect();
         S.drag = null;
         document.body.classList.remove("dragging");
-        swapSlots(d.id, tid, false, first, d.id);
+        moveSlot(d.id, d.to, first, d.id);
         return;
       }
-      // ไม่ได้วางบนการ์ดไหน: ค่อย ๆ กลับที่เดิม
-      clearTarget();
-      d.el.classList.remove("lifted");
-      d.el.style.translate = "";
-      document.body.classList.remove("dragging");
+      // ไม่ได้ย้าย: การ์ดลอยกลับที่เดิม
+      reset(d);
       S.drag = null;
-      if (d.pending) setTimeout(render, 240);
+      if (d.pending) setTimeout(render, 260);
     };
-    function cancel() { if (S.drag) { clearTarget(); finish(); } }
+    function cancel() { const d = S.drag; if (d) { d.to = d.from; finish(); } }
     const arm = (el, x, y) => {
       disarm();
       el.classList.add("holding");
-      p = { el, x, y, timer: setTimeout(() => { if (p && p.el.isConnected) start(p.el, x, y); p = null; }, HOLD) };
+      const q = { el, x, y };
+      q.timer = setTimeout(() => { if (p === q && el.isConnected) start(el); p = null; }, HOLD);
+      p = q;
     };
     const disarm = () => { if (p) { clearTimeout(p.timer); p.el.classList.remove("holding"); p = null; } };
     const stopEl = (t) => t.closest && t.closest(".stops .stop");

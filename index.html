@@ -321,10 +321,8 @@ body.dragging,body.dragging *{cursor:grabbing!important;-webkit-user-select:none
 .toast.act{display:flex;align-items:center;gap:14px;padding:8px 8px 8px 18px}
 .toast.act span{flex:1;min-width:0}
 .toast.act button{flex:0 0 auto;white-space:nowrap;border:0;border-radius:999px;background:var(--paper);color:var(--ink);font-weight:600;font-size:14px;padding:7px 14px}
-.stop.lifted.over .ss:not(.swapline){display:none}
-.stop .swapline{color:var(--red2);font-weight:600}
-.stop.droptarget{z-index:4;border:1.5px dashed var(--red);background:var(--red-soft)}
-.stop.lifted .st,.stop.droptarget .st{color:var(--red2)}
+.stop.shifted{z-index:2}
+.stop.lifted.moved .st,.stop.shifted .st{color:var(--red2)}
 .sheet .hint{font-size:12.5px;color:var(--ink2);margin:6px 0 0}
 .stop.sel{border-color:var(--red);box-shadow:inset 4px 0 0 var(--red),0 0 0 1px var(--red)}
 .minimap{position:relative;margin:12px 0 6px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#fff}

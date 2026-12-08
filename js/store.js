@@ -170,7 +170,9 @@
     const hasSb = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase?.createClient;
     if (!hasSb) return new Store("local", key || "local");
     const s = new Store("supabase", key);
-    s.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+    // รับได้ทั้ง https://xxx.supabase.co และแบบที่คัดลอกมาพร้อม /rest/v1/
+    const url = String(cfg.SUPABASE_URL).trim().replace(/\/rest\/v1\/?$/, "").replace(/\/+$/, "");
+    s.sb = window.supabase.createClient(url, String(cfg.SUPABASE_ANON_KEY).trim(), {
       global: { headers: { "x-trip-key": key } },
       auth: { persistSession: false },
     });

@@ -3,6 +3,6 @@
 // วิธีหาค่าทั้งสอง: Supabase > Project Settings > API (ดู README.md)
 // anon key เป็นคีย์สาธารณะ ใส่ในเว็บได้ ความปลอดภัยของข้อมูลมาจากรหัสทริปในลิงก์ + RLS ใน schema.sql
 window.TRIP_CONFIG = {
-  SUPABASE_URL: "",
-  SUPABASE_ANON_KEY: "",
+  SUPABASE_URL: "https://xbpimhbxpfdlkehwlnqe.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_rin-UNdPPKw1HwWKLE_Umw_i_-DMrAW",
 };

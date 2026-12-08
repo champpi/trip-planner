@@ -4,7 +4,7 @@ window.TRIP_SEED = {
  "meta": {
   "id": "trip",
   "seedId": "shanghai-2569",
-  "seedVersion": 4,
+  "seedVersion": 5,
   "title": "เที่ยวเซี่ยงไฮ้ 16–21 ธ.ค. 2569",
   "subtitle": "ที่พักย่าน People's Square · เที่ยวเป็นโซน มีทางเลือกทุกวัน",
   "tz": "Asia/Shanghai",
@@ -1321,7 +1321,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 0
+   "ord": 0,
+   "type": "hotel"
   },
   {
    "id": "youli-hotel",
@@ -1337,7 +1338,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 1
+   "ord": 1,
+   "type": "hotel"
   },
   {
    "id": "raffles",
@@ -1354,7 +1356,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 2
+   "ord": 2,
+   "type": "mall"
   },
   {
    "id": "shimao",
@@ -1371,7 +1374,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 3
+   "ord": 3,
+   "type": "mall"
   },
   {
    "id": "no1-dept",
@@ -1388,7 +1392,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 4
+   "ord": 4,
+   "type": "mall"
   },
   {
    "id": "no1-food",
@@ -1405,7 +1410,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 5
+   "ord": 5,
+   "type": "food"
   },
   {
    "id": "first-food-hall",
@@ -1422,7 +1428,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 6
+   "ord": 6,
+   "type": "food"
   },
   {
    "id": "toptoy",
@@ -1439,7 +1446,8 @@ window.TRIP_SEED = {
    ],
    "approx": true,
    "note": "3 ชั้น ราว 1,000 ตร.ม. · ห่าง Ji Hotel ไม่ถึง 5 นาทีเดิน",
-   "ord": 7
+   "ord": 7,
+   "type": "toy"
   },
   {
    "id": "miniso",
@@ -1456,7 +1464,8 @@ window.TRIP_SEED = {
    ],
    "approx": true,
    "note": "3 ชั้น เกือบ 2,000 ตร.ม. · ใกล้ทางออก 1 สถานี East Nanjing Rd · คนแน่นช่วงเย็นและวันเสาร์",
-   "ord": 8
+   "ord": 8,
+   "type": "toy"
   },
   {
    "id": "nanjing-road",
@@ -1471,6 +1480,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 9,
+   "type": "walk",
    "photo": "img/nanjing-road.jpg",
    "credit": "EditQ · CC BY-SA 4.0"
   },
@@ -1489,6 +1499,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 10,
+   "type": "food",
    "photo": "img/yunnan-food.jpg",
    "credit": "Shwangtianyuan · CC BY-SA 4.0"
   },
@@ -1506,7 +1517,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "ถนนอาหารใกล้ People's Square",
-   "ord": 11
+   "ord": 11,
+   "type": "food"
   },
   {
    "id": "bund",
@@ -1521,6 +1533,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 12,
+   "type": "view",
    "photo": "img/bund.jpg",
    "credit": "Maple Doctor · CC BY-SA 4.0"
   },
@@ -1541,7 +1554,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "เปิด 15:00–22:00 น. (เสาร์–อาทิตย์ 12:00–22:00 น.) ปิดจันทร์–อังคาร ถึง 27 ธ.ค. · บัตรล่วงหน้าวันธรรมดา 30 หยวน หน้างาน 40 หยวน",
-   "ord": 13
+   "ord": 13,
+   "type": "xmas"
   },
   {
    "id": "oriental-pearl",
@@ -1556,6 +1570,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 14,
+   "type": "view",
    "photo": "img/oriental-pearl.jpg",
    "credit": "Dmitry A. Mottl · CC BY-SA 4.0"
   },
@@ -1575,6 +1590,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 15,
+   "type": "view",
    "photo": "img/shanghai-tower.jpg",
    "credit": "Supanut Arunopra · CC BY 4.0"
   },
@@ -1594,6 +1610,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "อุโมงค์ใต้น้ำยาว 155 ม. · ราว 2 ชม.",
    "ord": 16,
+   "type": "aqua",
    "photo": "img/aquarium.jpg",
    "credit": "J. Patrick Fischer · CC BY-SA 3.0"
   },
@@ -1612,7 +1629,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "แผนสำรองวันที่ 19 ถ้าฝนตกหรือหนาวจัด · รถไฟใต้ดินสาย 2 จากโรงแรมได้ตรง ราว 20 นาที · วันเสาร์ต้องจองรอบล่วงหน้า",
-   "ord": 17
+   "ord": 17,
+   "type": "museum"
   },
   {
    "id": "yu-garden",
@@ -1631,6 +1649,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "เข้าได้ถึง 16:00 น. · ซื้อบัตรออนไลน์ล่วงหน้าได้",
    "ord": 18,
+   "type": "oldtown",
    "photo": "img/yu-garden.jpg",
    "credit": "Paul Mannix · CC BY 2.0"
   },
@@ -1647,6 +1666,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 19,
+   "type": "temple",
    "photo": "img/city-god.jpg",
    "credit": "Marek Śliwecki · CC BY-SA 4.0"
   },
@@ -1665,6 +1685,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 20,
+   "type": "oldtown",
    "photo": "img/xiaolongbao.jpg",
    "credit": "Matt's Life · CC BY 2.0"
   },
@@ -1682,7 +1703,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 21
+   "ord": 21,
+   "type": "food"
   },
   {
    "id": "xintiandi",
@@ -1697,6 +1719,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 22,
+   "type": "walk",
    "photo": "img/xintiandi.jpg",
    "credit": "azureisle · CC BY 2.0"
   },
@@ -1713,6 +1736,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "ค่าเข้า 50 หยวน · ลงสถานี Jing'an Temple (สาย 2)",
    "ord": 23,
+   "type": "temple",
    "photo": "img/jingan-temple.jpg",
    "credit": "kallerna · CC BY-SA 4.0"
   },
@@ -1734,6 +1758,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "รับคนเข้าถึง 16:15 น. · ต้องจองล่วงหน้า",
    "ord": 24,
+   "type": "museum",
    "photo": "img/nat-history.jpg",
    "credit": "xiquinhosilva · CC BY 2.0"
   },
@@ -1749,7 +1774,8 @@ window.TRIP_SEED = {
    "tags": [],
    "approx": true,
    "note": "ตลาดคริสต์มาสที่ South Plaza เปิดทุกวันถึง 1 ม.ค.",
-   "ord": 25
+   "ord": 25,
+   "type": "xmas"
   },
   {
    "id": "wujiang",
@@ -1765,7 +1791,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "",
-   "ord": 26
+   "ord": 26,
+   "type": "food"
   },
   {
    "id": "1000trees",
@@ -1779,7 +1806,8 @@ window.TRIP_SEED = {
    "tags": [],
    "approx": false,
    "note": "ตึกที่มีต้นไม้ปลูกเต็มอาคาร",
-   "ord": 27
+   "ord": 27,
+   "type": "nature"
   },
   {
    "id": "wukang",
@@ -1794,6 +1822,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "",
    "ord": 28,
+   "type": "photo",
    "photo": "img/wukang.jpg",
    "credit": "N509FZ · CC BY-SA 4.0"
   },
@@ -1809,7 +1838,8 @@ window.TRIP_SEED = {
    "tags": [],
    "approx": false,
    "note": "ทางเลือกแทน Jing'an Temple วันที่ 20 · เงียบกว่า",
-   "ord": 29
+   "ord": 29,
+   "type": "temple"
   },
   {
    "id": "jialing",
@@ -1825,7 +1855,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "ตลาดสดแบบคนท้องถิ่น ทางเลือกแทน Mengxi เช้าวันที่ 19 · แท็กซี่ราว 20–30 นาที",
-   "ord": 30
+   "ord": 30,
+   "type": "food"
   },
   {
    "id": "disney",
@@ -1842,6 +1873,7 @@ window.TRIP_SEED = {
    "approx": false,
    "note": "ช่วงคริสต์มาส 17–19 ธ.ค. สวนเปิด 08:30–21:30 น. พลุ 21:15 น.",
    "ord": 31,
+   "type": "theme",
    "photo": "img/disney.jpg",
    "credit": "Memm · CC BY 4.0"
   },
@@ -1859,7 +1891,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "หยุดขายบัตรก่อนปิด 1 ชม. · ผู้ใหญ่ 190 หยวน ผู้สูงอายุ 65+ และเด็กโต 95 หยวน เด็กสูงไม่ถึง 1.5 ม. เข้าฟรี",
-   "ord": 32
+   "ord": 32,
+   "type": "zoo"
   },
   {
    "id": "sijing",
@@ -1875,7 +1908,8 @@ window.TRIP_SEED = {
    ],
    "approx": false,
    "note": "ตลาดกลางคืนแบบคนท้องถิ่น ห่างทางออก 3 สถานี Sijing (สาย 9) ราว 80 ม. · นั่งรถไปราว 1 ชม.",
-   "ord": 33
+   "ord": 33,
+   "type": "food"
   },
   {
    "id": "nanxiang",
@@ -1889,7 +1923,8 @@ window.TRIP_SEED = {
    "tags": [],
    "approx": false,
    "note": "เมืองโบราณ เขตเจียติ้ง · รถไฟใต้ดินสาย 11 ราว 1 ชม.",
-   "ord": 34
+   "ord": 34,
+   "type": "oldtown"
   },
   {
    "id": "pvg",
@@ -1903,7 +1938,8 @@ window.TRIP_SEED = {
    "tags": [],
    "approx": true,
    "note": "",
-   "ord": 35
+   "ord": 35,
+   "type": "airport"
   }
  ],
  "tasks": [

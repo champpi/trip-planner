@@ -268,6 +268,48 @@
   // ----- แผน -----
   const KIND = { see: "เที่ยว", meal: "กิน", shop: "ช้อป", move: "เดินทาง", rest: "พัก" };
   const kindOf = (s) => (KIND[s.kind] ? s.kind : s.meal ? "meal" : "see");
+  // ประเภทสถานที่: [id, ไอคอน, ชื่อ]
+  const PTYPES = [
+    ["food", "🥟", "ของกิน"], ["oldtown", "🏮", "เมืองเก่า"], ["temple", "🏯", "วัด"], ["view", "🌃", "จุดชมวิว"],
+    ["theme", "🏰", "สวนสนุก"], ["zoo", "🐼", "สวนสัตว์"], ["aqua", "🐠", "อควาเรียม"], ["museum", "🦕", "พิพิธภัณฑ์"],
+    ["mall", "🛍️", "ห้าง"], ["toy", "🧸", "ร้านของเล่น"], ["xmas", "🎄", "ตลาดคริสต์มาส"], ["walk", "🚶", "ถนนเดินเล่น"],
+    ["photo", "📸", "จุดถ่ายรูป"], ["nature", "🌳", "สวน ต้นไม้"], ["hotel", "🏨", "ที่พัก"], ["airport", "✈️", "สนามบิน"], ["other", "📍", "อื่น ๆ"],
+  ];
+  const ptypeOf = (id) => PTYPES.find((t) => t[0] === id) || PTYPES[PTYPES.length - 1];
+  // สถานที่ที่ยังไม่มีประเภท เดาจากแท็กเดิม
+  const placeType = (p) => {
+    if (!p) return "other";
+    if (PTYPES.some((t) => t[0] === p.type)) return p.type;
+    const t = p.tags || [];
+    return t.includes("hotel") ? "hotel" : t.includes("food") ? "food" : t.includes("mall") ? "mall" : t.includes("shop") ? "toy" : "other";
+  };
+  // ไอคอนของแต่ละช่วงในแผน: เดินทางดูจากวิธีไป, มื้ออาหารใช้ชามก๋วยเตี๋ยว เว้นแต่จัดที่ตลาด/ร้านอาหาร
+  function slotIcon(s) {
+    const k = kindOf(s), p = st().get("place", s.placeId), txt = `${s.short || ""} ${s.title || ""}`;
+    const pt = p ? ptypeOf(placeType(p)) : null;
+    if (k === "move") {
+      // ดูชื่อสั้นก่อน เพราะชื่อเต็มมักเล่าหลายขั้น เช่น "ลงเครื่อง… แล้วนั่งแท็กซี่…"
+      for (const t of [s.short, s.title]) {
+        if (!t) continue;
+        if (/didi|แท็กซี่|taxi/i.test(t)) return ["🚕", "นั่งรถ"];
+        if (/mrt|metro|รถไฟใต้ดิน|รถไฟ/i.test(t)) return ["🚇", "รถไฟใต้ดิน"];
+        if (/บิน|เครื่อง|สนามบิน|pvg|สุวรรณภูมิ/i.test(t)) return ["✈️", "เครื่องบิน"];
+        if (/เดิน/.test(t)) return ["🚶", "เดิน"];
+      }
+      return ["🚕", "เดินทาง"];
+    }
+    if (k === "meal") {
+      if (pt && ["food", "xmas", "oldtown"].includes(pt[0])) return [pt[1], pt[2]];
+      return /เช้า/.test(txt) ? ["🥢", "อาหารเช้า"] : ["🍜", "มื้ออาหาร"];
+    }
+    if (k === "rest") {
+      if (/กระเป๋า/.test(txt)) return ["🧳", "จัดกระเป๋า"];
+      if (pt && pt[0] === "hotel") return ["🏨", "พักที่โรงแรม"];
+      return ["🍵", "พัก"];
+    }
+    if (pt && pt[0] !== "other") return [pt[1], pt[2]];
+    return k === "shop" ? ["🛍️", "ช้อป"] : ["📍", "เที่ยว"];
+  }
   function endOf(s, next) {
     const a = startMin(s.time);
     const m = String(s.time || "").match(/\d{1,2}:\d{2}\s*[–-]\s*(\d{1,2}):(\d{2})/);
@@ -372,7 +414,7 @@
       // บรรทัดรองแสดงเรื่องที่สำคัญที่สุดเรื่องเดียว
       let sub = "", subCls = "";
       if (w.length) { sub = "⚠ " + w.join(" · "); subCls = "red"; }
-      else if (s.pick && !s.chosen) { const c = sugsOf(s.id).length; sub = c ? `🍜 เสนอแล้ว ${c} ร้าน มาโหวตกัน` : "🍜 ยังไม่ได้เลือกร้าน"; subCls = "gold"; }
+      else if (s.pick && !s.chosen) { const c = sugsOf(s.id).length; sub = c ? `เสนอแล้ว ${c} ร้าน มาโหวตกัน` : "ยังไม่ได้เลือกร้าน"; subCls = "gold"; }
       else if (s.chosen) { sub = `ร้าน ${s.chosen}`; subCls = "jade"; }
       else {
         const bits = [];
@@ -388,7 +430,7 @@
       const past = isToday && curId && startMin(s.time) < curStart;
       const t = String(s.time).replace(/^ราว\s*/, "").split(/[–-]/)[0].trim();
       return `<li><button class="stop ${now ? "now" : ""} ${past ? "past" : ""} ${S.sel === s.id ? "sel" : ""}" data-act="row" data-id="${esc(s.id)}">
-        <span class="st num">${esc(t)}</span><i class="sbar k-${kindOf(s)}" aria-hidden="true"></i>
+        <span class="st num">${esc(t)}</span><span class="sic k-${kindOf(s)}" title="${esc(slotIcon(s)[1])}" aria-hidden="true">${slotIcon(s)[0]}</span>
         <span class="sx"><span class="sn">${now ? `<em>ตอนนี้</em>` : ""}${esc(s.short ? (s.chosen ? `${s.short} · ${s.chosen}` : s.short) : showTitle(s))}</span>${sub ? `<span class="ss ${subCls}">${esc(sub)}</span>` : ""}</span>
         ${ph ? `<img class="sp" src="${esc(safeImg(ph.photo))}" alt="" loading="lazy">` : `<span class="sp none"></span>`}
       </button></li>`;
@@ -436,12 +478,14 @@
       if ((p.tags || []).includes("indoor")) tags.push(`<span class="tag jade">ในร่ม</span>`);
       if ((p.tags || []).includes("booking")) tags.push(`<span class="tag blue">ต้องจอง</span>`);
       if ((p.closed || []).length) tags.push(`<span class="tag red">ปิด${p.closed.map((d) => DOW[d]).join(" ")}</span>`);
+      const ty = ptypeOf(placeType(p));
       return `<button class="pcard" data-act="place" data-id="${esc(p.id)}">
         <span class="znum">${z ? z.no : "·"}</span>
         <span class="pbody"><span class="nm">${esc(p.name)}</span>
           ${p.zh ? `<span class="zhs zh">${esc(p.zh)}</span>` : ""}
           ${p.hours ? `<span class="zhs">เวลา ${esc(p.hours)}</span>` : ""}
           ${tags.length ? `<span class="tags">${tags.join("")}</span>` : ""}</span>
+        <span class="psticker t-${ty[0]}" title="${esc(ty[2])}"><b aria-hidden="true">${ty[1]}</b><small>${esc(ty[2])}</small></span>
       </button>`;
     };
     let body = "";
@@ -887,7 +931,7 @@
       const uses = usesOf(p.id).map((s) => ({ s, d: st().get("day", s.dayId) })).filter((x) => x.d).sort((a, b) => a.d.date.localeCompare(b.d.date) || startMin(a.s.time) - startMin(b.s.time));
       return {
         cover: safeImg(p.photo), credit: p.credit,
-        html: `<p class="kicker">${z ? `โซน${esc(z.name)}` : "ไม่ระบุโซน"}</p>
+        html: `<p class="kicker">${(([, i, l]) => `${i} ${esc(l)}`)(ptypeOf(placeType(p)))} · ${z ? `โซน${esc(z.name)}` : "ไม่ระบุโซน"}</p>
         <h2>${esc(p.name)}</h2>
         ${p.hours || (p.closed || []).length ? `<div class="kv"><b>เวลาเปิด</b>${esc(p.hours || "ไม่ระบุ")}${(p.closed || []).length ? ` · ปิดวัน${p.closed.map((d) => DOW_FULL[d]).join(" ")}` : ""}</div>` : ""}
         ${p.note ? `<div class="kv"><b>ควรรู้</b>${esc(p.note)}</div>` : ""}
@@ -905,11 +949,13 @@
       return `<h2>${sh.id ? "แก้ไขสถานที่" : "เพิ่มสถานที่ที่อยากไป"}</h2>
         <form data-form="place" data-id="${esc(sh.id || "")}">
           <label class="f">ชื่อ</label><input class="inp" name="name" maxlength="100" value="${esc(p.name)}" placeholder="เช่น Din Tai Fung">
+          <label class="f">เป็นที่แบบไหน</label>
+          <div class="checks ptypes">${PTYPES.map(([id, ic, l]) => `<label class="${placeType(p) === id ? "on" : ""}"><input type="radio" name="type" value="${id}" ${placeType(p) === id ? "checked" : ""}> ${ic} ${l}</label>`).join("")}</div>
           <label class="f">ชื่อจีน (ไว้ยื่นให้คนขับแท็กซี่)</label><input class="inp zh" name="zh" maxlength="120" value="${esc(p.zh)}" placeholder="鼎泰丰">
           <div class="two"><div><label class="f">โซน</label><select class="inp" name="zone">${opt("", "ไม่ระบุ", p.zone)}${zones().map((z) => opt(z.id, z.name, p.zone)).join("")}</select></div>
           <div><label class="f">เวลาเปิด</label><input class="inp num" name="hours" maxlength="40" value="${esc(p.hours)}" placeholder="09:00–17:00"></div></div>
           <label class="f">วันปิด</label><div class="checks">${DOW_FULL.map((d, i) => `<label><input type="checkbox" name="closed" value="${i}" ${(p.closed || []).includes(i) ? "checked" : ""}> ${d}</label>`).join("")}</div>
-          <div class="checks" style="margin-top:10px"><label><input type="checkbox" name="indoor" ${t.includes("indoor") ? "checked" : ""}> ในร่ม</label><label><input type="checkbox" name="booking" ${t.includes("booking") ? "checked" : ""}> ต้องจอง</label><label><input type="checkbox" name="food" ${t.includes("food") ? "checked" : ""}> ร้านอาหาร</label></div>
+          <div class="checks" style="margin-top:10px"><label><input type="checkbox" name="indoor" ${t.includes("indoor") ? "checked" : ""}> ในร่ม</label><label><input type="checkbox" name="booking" ${t.includes("booking") ? "checked" : ""}> ต้องจอง</label></div>
           <label class="f">ลิงก์รูป (https://…)</label><input class="inp" name="photo" maxlength="400" value="${esc(p.photo || "")}" placeholder="เว้นว่างได้ แอปจะใช้ชื่อจีนแทนรูป">
           <label class="f">ควรรู้</label><textarea class="inp" name="note" maxlength="600">${esc(p.note)}</textarea>
           <div class="two"><div><label class="f">ละติจูด</label><input class="inp num" name="lat" inputmode="decimal" value="${esc(p.lat ?? "")}" placeholder="31.2272"></div>
@@ -1372,8 +1418,8 @@
       const old = st().get("place", id) || {};
       const keep = (old.tags || []).filter((t) => !["indoor", "booking", "food"].includes(t));
       const data = { name, zh: String(fd.get("zh") || "").trim(), zone: fd.get("zone") || "", hours: String(fd.get("hours") || "").trim(),
-        closed: fd.getAll("closed").map(Number), tags: keep.concat(["indoor", "booking", "food"].filter((t) => fd.get(t))), note: String(fd.get("note") || "").trim(),
-        lat, lng, photo, credit: photo === old.photo ? old.credit || "" : "", approx: false };
+        closed: fd.getAll("closed").map(Number), tags: keep.concat(["indoor", "booking"].filter((t) => fd.get(t)), fd.get("type") === "food" ? ["food"] : []), note: String(fd.get("note") || "").trim(),
+        lat, lng, photo, credit: photo === old.photo ? old.credit || "" : "", approx: false, type: PTYPES.some((t) => t[0] === fd.get("type")) ? fd.get("type") : "other" };
       if (!f.dataset.id) data.ord = Date.now();
       closeSheet();
       await save("place", id, data);

@@ -217,13 +217,41 @@
     const sameTrip = m.seedId === seed.meta.seedId ||
       (!m.seedId && st().get("day", "d1")?.date === seed.days[0]?.date && !!st().get("slot", "d1s1"));
     if (!sameTrip || (m.seedVersion || 0) >= seed.meta.seedVersion) return;
-    const rows = [];
+    const out = new Map(), dels = [];
+    const cur = (kind, id) => out.get(kind + ":" + id)?.data || st().get(kind, id);
+    const put = (kind, id, data) => out.set(kind + ":" + id, { kind, id, data });
+    // รุ่น 6: แผนใหม่จากไฟล์ Shanghai-Itinerary-Travel-Times.pdf แทนแผนเดิมของแต่ละวัน
+    // ช่วงที่เป็นกิจกรรมเดิมใช้ id เดิม ร้านที่โหวต/เลือกไว้และค่าใช้จ่ายที่ผูกไว้จึงยังอยู่ · ช่วงที่คนในแก๊งเพิ่มเองไม่ถูกแตะ
+    const U = seed.upgrade6;
+    if ((m.seedVersion || 0) < 6 && U) {
+      seed.days.forEach((d) => {
+        const c = cur("day", d.id);
+        if (!c) return;
+        const u = { ...c };
+        U.dayFields.forEach((k) => { if (d[k] !== undefined) u[k] = d[k]; });
+        put("day", d.id, u);
+      });
+      seed.slots.forEach((x) => { const c = st().get("slot", x.id); put("slot", x.id, { ...x, chosen: (c && c.chosen) || x.chosen || "" }); });
+      U.removeSlots.forEach((id) => { if (st().get("slot", id)) dels.push(["slot", id]); });
+      seed.places.filter((p) => U.addPlaces.includes(p.id) && !st().get("place", p.id)).forEach((p) => put("place", p.id, p));
+      seed.tasks.filter((t) => U.addTasks.includes(t.id) && !st().get("task", t.id)).forEach((t) => put("task", t.id, t));
+      U.removeTasks.forEach((id) => { const t = st().get("task", id); if (t && !t.done) dels.push(["task", id]); });
+      Object.entries(U.taskDetail).forEach(([id, detail]) => { const t = st().get("task", id); if (t) put("task", id, { ...t, detail }); });
+      Object.entries(U.placePatch || {}).forEach(([id, pp]) => {
+        const c = cur("place", id);
+        if (!c) return;
+        const u = { ...c };
+        if (pp.unbook) u.tags = (c.tags || []).filter((t) => t !== "booking");
+        if (pp.note !== undefined) u.note = pp.note;
+        put("place", id, u);
+      });
+    }
     const fill = (kind, list) => list.forEach((src) => {
-      const cur = st().get(kind, src.id);
-      if (!cur) return;
+      const c = cur(kind, src.id);
+      if (!c) return;
       const add = {};
-      Object.keys(src).forEach((k) => { if (cur[k] === undefined || cur[k] === null) add[k] = src[k]; });
-      if (Object.keys(add).length) rows.push({ kind, id: src.id, data: { ...cur, ...add } });
+      Object.keys(src).forEach((k) => { if (c[k] === undefined || c[k] === null) add[k] = src[k]; });
+      if (Object.keys(add).length) put(kind, src.id, { ...c, ...add });
     });
     fill("day", seed.days);
     fill("slot", seed.slots);
@@ -231,10 +259,12 @@
     fill("zone", seed.zones.map((z, i) => ({ ...z, ord: i })));
     const mm = { ...m, seedId: seed.meta.seedId, seedVersion: seed.meta.seedVersion };
     if (!(m.flights || []).length || (m.flights || []).some((f) => !f.from)) mm.flights = seed.meta.flights;
+    if ((m.seedVersion || 0) < 6 && U) Object.assign(mm, U.meta);
     Object.keys(seed.meta).forEach((k) => { if (mm[k] === undefined) mm[k] = seed.meta[k]; });
-    rows.push({ kind: "meta", id: "trip", data: mm });
-    await st().bulk(rows);
-    return rows.length;
+    put("meta", "trip", mm);
+    await st().bulk([...out.values()]);
+    for (const [kind, id] of dels) await st().del(kind, id);
+    return out.size + dels.length;
   }
 
   // ---------- boot ----------
@@ -355,6 +385,7 @@
       for (const t of [s.short, s.title]) {
         if (!t) continue;
         if (/didi|แท็กซี่|taxi/i.test(t)) return ["🚕", "นั่งรถ"];
+        if (/รถตู้|รถขนกระเป๋า|van/i.test(t)) return ["🚐", "รถตู้"];
         if (/mrt|metro|รถไฟใต้ดิน|รถไฟ/i.test(t)) return ["🚇", "รถไฟใต้ดิน"];
         if (/บิน|เครื่อง|สนามบิน|pvg|สุวรรณภูมิ/i.test(t)) return ["✈️", "เครื่องบิน"];
         if (/เดิน/.test(t)) return ["🚶", "เดิน"];
@@ -469,6 +500,7 @@
     const mapRef = hasImg(day.map) ? day.map : "";
     const cover = safeImg(day.cover);
 
+    const booked = new Set(); // บอก "ต้องจอง" แค่แถวแรกของที่นั้นในวัน
     const rows = slots.map((s, i) => {
       const p = st().get("place", s.placeId);
       const transit = ["move", "rest"].includes(kindOf(s));
@@ -483,7 +515,8 @@
         const bits = [];
         const m = String(s.time).match(/[–-]\s*(\d{1,2}:\d{2})/);
         if (m) bits.push(`ถึง ${m[1]}`);
-        if (!transit && p && (p.tags || []).includes("booking")) bits.push("ต้องจอง");
+        else if (/^\d{1,2}:\d{2}$/.test(String(s.end || "").trim())) bits.push(`ถึง ${String(s.end).trim()}`);
+        if (!transit && p && (p.tags || []).includes("booking") && !booked.has(p.id)) { bits.push("ต้องจอง"); booked.add(p.id); }
         if (!transit && p && (p.tags || []).includes("indoor")) bits.push("ในร่ม");
         if (s.optional) bits.push("ไม่บังคับ");
         if (!bits.length && p && p.zh) bits.push(zhShort(p.zh));
